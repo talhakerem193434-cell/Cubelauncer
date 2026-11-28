@@ -59,7 +59,7 @@ public class MainMenuFragment extends Fragment {
         Button mPlayButton = view.findViewById(R.id.play_button);
         mVersionSpinner = view.findViewById(R.id.mc_version_spinner);
 
-        mNewsButton.setOnClickListener(v -> Tools.openURL(requireActivity(), Tools.URL_HOME));
+        mNewsButton.setOnClickListener(v -> Tools.openURL(requireActivity(), "https://github.com/talhakerem193434-cell/Cubelauncher"));
         mDiscordButton.setOnClickListener(v -> Tools.swapFragment(requireActivity(), ModBrowserFragment.class, ModBrowserFragment.TAG, null));
         mCustomControlButton.setOnClickListener(v -> startActivity(new Intent(requireContext(), CustomControlsActivity.class)));
         mInstallJarButton.setOnClickListener(v -> runInstallerWithConfirmation());
