@@ -58,7 +58,7 @@ import java.util.Set;
 public class ModBrowserFragment extends Fragment {
     public static final String TAG = "ModBrowserFragment";
 
-    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.6";
+    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.7";
     private static final String API = "https://api.modrinth.com/v2";
     private static final String CDN_PREFIX = "https://cdn.modrinth.com/";
     private static final String[] LOADERS = {"fabric", "forge", "neoforge", "quilt"};
@@ -79,6 +79,8 @@ public class ModBrowserFragment extends Fragment {
     private TextView mProfileInfo;
     private final ArrayDeque<QueueItem> mQueue = new ArrayDeque<>();
     private boolean mWorkerRunning = false;
+    private final List<String> mFinished = new ArrayList<>();
+    private Button mQueueButton;
     private ProgressBar mProgress;
     private LinearLayout mResults;
     private volatile boolean mBusy = false;
@@ -260,11 +262,11 @@ public class ModBrowserFragment extends Fragment {
         installedParams.rightMargin = dp(4);
         actionRow.addView(installedButton, installedParams);
 
-        Button queueButton = styledActionButton("KUYRUK");
-        queueButton.setOnClickListener(v -> showQueue());
+        mQueueButton = styledActionButton("KUYRUK");
+        mQueueButton.setOnClickListener(v -> showQueue());
         LinearLayout.LayoutParams queueParams = new LinearLayout.LayoutParams(0, dp(44), 1f);
         queueParams.leftMargin = dp(4);
-        actionRow.addView(queueButton, queueParams);
+        actionRow.addView(mQueueButton, queueParams);
 
         root.addView(actionRow, lp(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 8));
@@ -566,11 +568,12 @@ public class ModBrowserFragment extends Fragment {
         new Thread(() -> {
             try {
                 final JSONArray versions = fetchVersions(projectId, version, loader);
+                final Set<String> installedNames = installedFileNames();
                 ui(() -> {
                     if (versions.length() == 0) {
                         setStatus("Bu s\u00fcr\u00fcm ve y\u00fckleyici i\u00e7in dosya yok.");
                     } else {
-                        showVersionPicker(projectId, name, versions, version, loader);
+                        showVersionPicker(projectId, name, versions, version, loader, installedNames, false);
                     }
                 });
             } catch (Exception e) {
@@ -580,29 +583,87 @@ public class ModBrowserFragment extends Fragment {
         }).start();
     }
 
-    /** Lets the user pick a specific file version of the mod, then queues it. */
+    /** Lets the user pick a file version of the mod. Toggles between all and stable only. */
     private void showVersionPicker(final String projectId, final String title,
-                                   final JSONArray versions, final String mc, final String loader) {
-        final String[] labels = new String[versions.length()];
+                                   final JSONArray versions, final String mc, final String loader,
+                                   final Set<String> installedNames, final boolean onlyStable) {
+        final List<JSONObject> shown = new ArrayList<>();
         for (int i = 0; i < versions.length(); i++) {
             JSONObject v = versions.optJSONObject(i);
-            String number = v == null ? "?" : v.optString("version_number", "?");
-            String dateStr = v == null ? "" : v.optString("date_published", "");
-            if (dateStr.length() >= 10) dateStr = dateStr.substring(0, 10);
-            labels[i] = (i == 0 ? "En yeni: " : "") + number
-                    + (dateStr.isEmpty() ? "" : "  \u00b7  " + dateStr);
+            if (v == null) continue;
+            if (onlyStable && !"release".equals(v.optString("version_type"))) continue;
+            shown.add(v);
         }
-        new android.app.AlertDialog.Builder(requireContext())
+        final String[] labels = new String[shown.size()];
+        for (int i = 0; i < shown.size(); i++) {
+            JSONObject v = shown.get(i);
+            String number = v.optString("version_number", "?");
+            String dateStr = v.optString("date_published", "");
+            if (dateStr.length() >= 10) dateStr = dateStr.substring(0, 10);
+            StringBuilder sb = new StringBuilder();
+            if (i == 0) sb.append("En yeni  ");
+            sb.append(number).append("  [").append(typeLabel(v.optString("version_type"))).append("]");
+            if (!dateStr.isEmpty()) sb.append("  \u00b7  ").append(dateStr);
+            if (installedNames.contains(primaryFileName(v))) sb.append("  \u2713 y\u00fckl\u00fc");
+            labels[i] = sb.toString();
+        }
+
+        android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(requireContext())
                 .setTitle(title + " - s\u00fcr\u00fc se\u00e7")
-                .setItems(labels, (dlg, which) -> {
-                    JSONObject chosen = versions.optJSONObject(which);
-                    if (chosen == null) return;
-                    enqueue(new QueueItem(projectId,
-                            title + " " + chosen.optString("version_number", ""),
-                            chosen.toString(), mc, loader));
-                })
-                .setNegativeButton("\u0130ptal", null)
-                .show();
+                .setNegativeButton("\u0130ptal", null);
+        if (labels.length == 0) {
+            b.setMessage(onlyStable ? "Kararl\u0131 s\u00fcr\u00fcm yok." : "Bu s\u00fcr\u00fcm i\u00e7in dosya yok.");
+        } else {
+            b.setItems(labels, (dlg, which) -> {
+                JSONObject chosen = shown.get(which);
+                enqueue(new QueueItem(projectId,
+                        title + " " + chosen.optString("version_number", ""),
+                        chosen.toString(), mc, loader));
+            });
+        }
+        if (onlyStable) {
+            b.setNeutralButton("T\u00fcm s\u00fcr\u00fcmler", (dlg, w) ->
+                    showVersionPicker(projectId, title, versions, mc, loader, installedNames, false));
+        } else {
+            b.setNeutralButton("Sadece kararl\u0131", (dlg, w) ->
+                    showVersionPicker(projectId, title, versions, mc, loader, installedNames, true));
+        }
+        b.show();
+    }
+
+    private static String typeLabel(String type) {
+        if ("release".equals(type)) return "Kararl\u0131";
+        if ("beta".equals(type)) return "Beta";
+        if ("alpha".equals(type)) return "Alfa";
+        return (type == null || type.isEmpty()) ? "?" : type;
+    }
+
+    /** Same file choice as the installer: the primary file, or the first one. */
+    private static String primaryFileName(JSONObject v) {
+        JSONArray files = v.optJSONArray("files");
+        if (files == null || files.length() == 0) return "";
+        JSONObject file = files.optJSONObject(0);
+        for (int i = 0; i < files.length(); i++) {
+            JSONObject f = files.optJSONObject(i);
+            if (f != null && f.optBoolean("primary", false)) {
+                file = f;
+                break;
+            }
+        }
+        if (file == null) return "";
+        return file.optString("filename", "").replace("/", "_").replace("\\", "_");
+    }
+
+    /** File names currently in the selected profile's mods folder. */
+    private static Set<String> installedFileNames() throws Exception {
+        Set<String> names = new HashSet<>();
+        Instance instance = Instances.loadSelectedInstance();
+        if (instance == null) return names;
+        File[] files = new File(instance.getGameDirectory(), "mods").listFiles();
+        if (files != null) {
+            for (File f : files) names.add(f.getName());
+        }
+        return names;
     }
 
     // ---------- queue ----------
@@ -625,12 +686,40 @@ public class ModBrowserFragment extends Fragment {
 
     private void enqueue(QueueItem item) {
         int size;
+        boolean replaced = false;
         synchronized (mQueue) {
+            java.util.Iterator<QueueItem> it = mQueue.iterator();
+            while (it.hasNext()) {
+                if (it.next().projectId.equals(item.projectId)) {
+                    it.remove();
+                    replaced = true;
+                }
+            }
             mQueue.add(item);
             size = mQueue.size();
         }
-        setStatus("Kuyru\u011fa eklendi: " + item.title + " (s\u0131rada " + size + ")");
+        setStatus((replaced ? "S\u00fcr\u00fcm g\u00fcncellendi: " : "Kuyru\u011fa eklendi: ")
+                + item.title + " (s\u0131rada " + size + ")");
+        updateQueueButton();
         startWorkerIfIdle();
+    }
+
+    private void updateQueueButton() {
+        int n;
+        synchronized (mQueue) {
+            n = mQueue.size();
+        }
+        final int count = n;
+        ui(() -> {
+            if (mQueueButton != null) mQueueButton.setText("KUYRUK (" + count + ")");
+        });
+    }
+
+    private void logFinished(String line) {
+        synchronized (mFinished) {
+            mFinished.add(0, line);
+            while (mFinished.size() > 50) mFinished.remove(mFinished.size() - 1);
+        }
     }
 
     private void startWorkerIfIdle() {
@@ -645,6 +734,8 @@ public class ModBrowserFragment extends Fragment {
 
     /** Processes queued items one by one until the queue is empty. */
     private void runQueue() {
+        int ok = 0;
+        int failed = 0;
         try {
             Instance instance = Instances.loadSelectedInstance();
             if (instance == null) throw new Exception("Se\u00e7ili profil yok");
@@ -661,17 +752,26 @@ public class ModBrowserFragment extends Fragment {
                         break;
                     }
                 }
+                updateQueueButton();
                 final QueueItem item = next;
                 ui(() -> setStatus("\u0130ndiriliyor: " + item.title));
                 try {
                     int count = installQueueItem(item, modsDir);
+                    ok++;
+                    logFinished("\u2713 " + item.title + " \u2014 " + count + " dosya");
                     final String doneMsg = "Bitti: " + item.title + " (" + count + " dosya)";
                     ui(() -> setStatus(doneMsg));
                 } catch (Exception e) {
+                    failed++;
+                    logFinished("\u2717 " + item.title + " \u2014 " + e.getMessage());
                     final String msg = "Hata (" + item.title + "): " + e.getMessage();
                     ui(() -> setStatus(msg));
                 }
+                updateQueueButton();
             }
+            final String summary = "Kuyruk bitti: " + ok + " ba\u015far\u0131l\u0131, "
+                    + failed + " hatal\u0131.";
+            ui(() -> setStatus(summary));
         } catch (Exception e) {
             synchronized (mQueue) {
                 mWorkerRunning = false;
@@ -683,6 +783,7 @@ public class ModBrowserFragment extends Fragment {
                 if (!mWorkerRunning) mBusy = false;
             }
             ui(() -> setWorking(false));
+            updateQueueButton();
         }
     }
 
@@ -693,30 +794,62 @@ public class ModBrowserFragment extends Fragment {
     }
 
     private void showQueue() {
-        final List<String> lines = new ArrayList<>();
+        final List<QueueItem> snapshot = new ArrayList<>();
         synchronized (mQueue) {
-            int n = 1;
-            for (QueueItem item : mQueue) {
-                lines.add(n + ". " + item.title);
-                n++;
-            }
+            snapshot.addAll(mQueue);
         }
-        String message = lines.isEmpty()
-                ? "Kuyruk bo\u015f."
-                : "S\u0131rada:\n" + TextUtils.join("\n", lines);
-        android.app.AlertDialog.Builder builder = new android.app.AlertDialog.Builder(requireContext())
-                .setTitle("\u0130\u015f kuyru\u011fu")
-                .setMessage(message)
-                .setNegativeButton("Kapat", null);
-        if (!lines.isEmpty()) {
-            builder.setPositiveButton("Bekleyenleri temizle", (dlg, w) -> {
+        android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(requireContext())
+                .setNegativeButton("Kapat", null)
+                .setPositiveButton("Ge\u00e7mi\u015f", (dlg, w) -> showHistory());
+        if (snapshot.isEmpty()) {
+            b.setTitle("\u0130\u015f kuyru\u011fu")
+                    .setMessage("Kuyruk bo\u015f. Bir modun \u0130ND\u0130R'ine basarak s\u00fcr\u00fcm se\u00e7.");
+        } else {
+            b.setTitle("\u0130\u015f kuyru\u011fu (dokunarak \u00e7\u0131kar)");
+            b.setNeutralButton("Hepsini temizle", (dlg, w) -> {
                 synchronized (mQueue) {
                     mQueue.clear();
                 }
+                updateQueueButton();
                 setStatus("Bekleyen i\u015fler temizlendi. \u00c7al\u0131\u015fan i\u015f tamamlanacak.");
             });
+            String[] labels = new String[snapshot.size()];
+            for (int i = 0; i < snapshot.size(); i++) {
+                labels[i] = (i + 1) + ". " + snapshot.get(i).title;
+            }
+            b.setItems(labels, (dlg, which) -> {
+                QueueItem item = snapshot.get(which);
+                boolean removed;
+                synchronized (mQueue) {
+                    removed = mQueue.remove(item);
+                }
+                updateQueueButton();
+                setStatus(removed
+                        ? "Kuyruktan \u00e7\u0131kar\u0131ld\u0131: " + item.title
+                        : "Bu i\u015f zaten ba\u015flad\u0131.");
+            });
         }
-        builder.show();
+        b.show();
+    }
+
+    private void showHistory() {
+        final List<String> lines = new ArrayList<>();
+        synchronized (mFinished) {
+            lines.addAll(mFinished);
+        }
+        new android.app.AlertDialog.Builder(requireContext())
+                .setTitle("Ge\u00e7mi\u015f")
+                .setMessage(lines.isEmpty()
+                        ? "Hen\u00fcz bir \u015fey indirilmedi."
+                        : TextUtils.join("\n", lines))
+                .setNeutralButton("Temizle", (dlg, w) -> {
+                    synchronized (mFinished) {
+                        mFinished.clear();
+                    }
+                    setStatus("Ge\u00e7mi\u015f temizlendi.");
+                })
+                .setNegativeButton("Kapat", null)
+                .show();
     }
 
     // ---------- version based install ----------
