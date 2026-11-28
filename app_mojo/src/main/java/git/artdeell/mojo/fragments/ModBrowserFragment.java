@@ -49,6 +49,7 @@ import java.security.MessageDigest;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Calendar;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -67,7 +68,7 @@ import java.util.Set;
 public class ModBrowserFragment extends Fragment {
     public static final String TAG = "ModBrowserFragment";
 
-    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.13";
+    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.14";
     private static final String API = "https://api.modrinth.com/v2";
     private static final String CDN_PREFIX = "https://cdn.modrinth.com/";
     private static final String[] LOADERS = {"fabric", "forge", "neoforge", "quilt"};
@@ -92,6 +93,7 @@ public class ModBrowserFragment extends Fragment {
     private Button mQueueButton;
     private FrameLayout mOverlay;
     private TextView mIssueBanner;
+    private LinearLayout mWeeklyHolder;
     private List<String> mLastConflicts = new ArrayList<>();
     private Map<String, String> mLastMissing = new LinkedHashMap<>();
     private Map<String, String> mLastTitles = new HashMap<>();
@@ -307,6 +309,11 @@ public class ModBrowserFragment extends Fragment {
         root.addView(mIssueBanner, lp(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 8));
 
+        mWeeklyHolder = new LinearLayout(requireContext());
+        mWeeklyHolder.setOrientation(LinearLayout.VERTICAL);
+        root.addView(mWeeklyHolder, lp(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 8));
+
         // Results list (scrolls)
         ScrollView scroll = new ScrollView(requireContext());
         mResults = new LinearLayout(requireContext());
@@ -437,6 +444,7 @@ public class ModBrowserFragment extends Fragment {
                     }
                     setProfileInfo(info);
                     runAutoCheck();
+                    loadWeekly();
                 });
             } catch (Exception e) {
                 ui(() -> setProfileInfo("Profil okunamad\u0131, s\u00fcr\u00fcm\u00fc elle yaz."));
@@ -495,6 +503,11 @@ public class ModBrowserFragment extends Fragment {
     }
 
     private void addCard(JSONObject h, final String version, final String loader) {
+        addCardTo(mResults, h, version, loader);
+    }
+
+    private void addCardTo(final LinearLayout target, JSONObject h,
+                           final String version, final String loader) {
         final String id = h.optString("project_id");
         final String name = h.optString("title");
         String author = h.optString("author");
@@ -559,7 +572,7 @@ public class ModBrowserFragment extends Fragment {
         download.setOnClickListener(v -> install(id, name, version, loader));
         card.addView(download, new LinearLayout.LayoutParams(dp(84), dp(40)));
 
-        mResults.addView(card, lp(ViewGroup.LayoutParams.MATCH_PARENT,
+        target.addView(card, lp(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 8));
     }
 
@@ -683,6 +696,9 @@ public class ModBrowserFragment extends Fragment {
                     lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 8));
         }
 
+        sheet.addView(sheetButton("BENZER MODLAR", COLOR_CHIP, "#FFFFFF",
+                () -> showSimilar(projectId, title, mc, loader)),
+                lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(44), 8));
         sheet.addView(sheetButton("KAPAT", COLOR_CHIP, "#FFFFFF", this::closeSheet),
                 lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(44), 8));
         openSheet(sheet);
@@ -1538,6 +1554,121 @@ public class ModBrowserFragment extends Fragment {
                 ui(() -> setStatus(msg));
             }
         }).start();
+    }
+
+    // ---------- weekly pick ----------
+
+    private void loadWeekly() {
+        final String version = cleanVersion(mVersion.getText().toString().trim());
+        final String loader = LOADERS[mLoaderIndex];
+        if (version.isEmpty()) return;
+        new Thread(() -> {
+            try {
+                String facets = "[[\"project_type:mod\"],[\"categories:" + loader
+                        + "\"],[\"versions:" + version + "\"]]";
+                String url = API + "/search?index=downloads&limit=20&facets="
+                        + URLEncoder.encode(facets, "UTF-8");
+                JSONArray hits = new JSONObject(httpGet(url)).getJSONArray("hits");
+                if (hits.length() == 0) return;
+                // same pick for the whole week, changes next week
+                java.util.Calendar cal = java.util.Calendar.getInstance();
+                int week = cal.get(java.util.Calendar.YEAR) * 100
+                        + cal.get(java.util.Calendar.WEEK_OF_YEAR);
+                final JSONObject pick = hits.getJSONObject(Math.abs(week) % hits.length());
+                ui(() -> renderWeekly(pick, version, loader));
+            } catch (Exception ignored) {
+                // the weekly pick is optional, silently skip
+            }
+        }).start();
+    }
+
+    private void renderWeekly(JSONObject pick, String version, String loader) {
+        if (mWeeklyHolder == null) return;
+        mWeeklyHolder.removeAllViews();
+        TextView label = new TextView(requireContext());
+        label.setText("BU HAFTANIN \u00d6NER\u0130S\u0130");
+        label.setTextSize(11);
+        label.setTextColor(Color.parseColor(COLOR_GREEN));
+        mWeeklyHolder.addView(label, lp(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0));
+        addCardTo(mWeeklyHolder, pick, version, loader);
+    }
+
+    // ---------- similar mods ----------
+
+    private void showSimilar(final String projectId, final String title,
+                             final String version, final String loader) {
+        setStatus(title + " i\u00e7in benzer modlar aran\u0131yor...");
+        new Thread(() -> {
+            try {
+                JSONObject project = new JSONObject(
+                        httpGet(API + "/project/" + URLEncoder.encode(projectId, "UTF-8")));
+                // categories hold loaders too, so skip those and keep the content tags
+                JSONArray cats = project.optJSONArray("categories");
+                List<String> tags = new ArrayList<>();
+                List<String> loaderNames = Arrays.asList(LOADERS);
+                if (cats != null) {
+                    for (int i = 0; i < cats.length() && tags.size() < 2; i++) {
+                        String c = cats.optString(i);
+                        if (!c.isEmpty() && !loaderNames.contains(c)) tags.add(c);
+                    }
+                }
+                if (tags.isEmpty()) {
+                    ui(() -> setStatus("Bu mod i\u00e7in benzer kategori bulunamad\u0131."));
+                    return;
+                }
+                StringBuilder facets = new StringBuilder("[[\"project_type:mod\"],[\"categories:")
+                        .append(loader).append("\"],[\"versions:").append(version).append("\"]");
+                for (String tag : tags) {
+                    facets.append(",[\"categories:").append(tag).append("\"]");
+                }
+                facets.append("]");
+                String url = API + "/search?index=downloads&limit=12&facets="
+                        + URLEncoder.encode(facets.toString(), "UTF-8");
+                JSONArray hits = new JSONObject(httpGet(url)).getJSONArray("hits");
+                final List<JSONObject> similar = new ArrayList<>();
+                for (int i = 0; i < hits.length(); i++) {
+                    JSONObject h = hits.optJSONObject(i);
+                    if (h != null && !projectId.equals(h.optString("project_id"))) similar.add(h);
+                }
+                ui(() -> renderSimilarSheet(title, similar, version, loader));
+            } catch (Exception e) {
+                final String msg = "Hata: " + e.getMessage();
+                ui(() -> setStatus(msg));
+            }
+        }).start();
+    }
+
+    private void renderSimilarSheet(String title, List<JSONObject> similar,
+                                    String version, String loader) {
+        LinearLayout sheet = newSheet("Benzer modlar  \u00b7  " + title);
+        ScrollView scroll = new ScrollView(requireContext());
+        LinearLayout box = new LinearLayout(requireContext());
+        box.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(box, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        sheet.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        final LinearLayout.LayoutParams cardParams = lp(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 8);
+        if (similar.isEmpty()) {
+            box.addView(infoCard("Benzer mod bulunamad\u0131."), cardParams);
+        }
+        for (JSONObject h : similar) {
+            final String pid = h.optString("project_id");
+            final String name = h.optString("title");
+            String sub = h.optString("author") + "  \u00b7  "
+                    + formatCount(h.optLong("downloads", 0L)) + " indirme";
+            box.addView(row(name, sub, "EKLE", COLOR_GREEN, COLOR_GREEN_DARK_TEXT, () -> {
+                addLatestToQueue(pid, name, version, loader);
+                closeSheet();
+            }), cardParams);
+        }
+
+        sheet.addView(sheetButton("KAPAT", COLOR_CHIP, "#FFFFFF", this::closeSheet),
+                lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(44), 8));
+        openSheet(sheet);
     }
 
     // ---------- update ----------
