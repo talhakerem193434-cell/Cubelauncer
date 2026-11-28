@@ -1,4 +1,7 @@
-<H1 align="center">MojoLauncher (a.k.a. MJLauncher)</H1>
+> **CubeLaunch** is an unofficial, modified fork of [MojoLauncher](https://github.com/MojoLauncher/MojoLauncher) by artdeell and contributors, which is based on PojavLauncher.
+> Licensed under the GNU LGPL v3.0, same as the original project. See the `LICENSE` file.
+> Changes in this fork: green theme, new logo, card-style menu, and a built-in Modrinth mod browser with search, one-tap updates, backups, import, and compatibility checks.
+> Not affiliated with Mojang, Microsoft, or the original MojoLauncher authors. Minecraft is a trademark of Mojang AB.<H1 align="center">MojoLauncher (a.k.a. MJLauncher)</H1>
 
 <a href="./README_RU.md">Readme на русском</a>
 
