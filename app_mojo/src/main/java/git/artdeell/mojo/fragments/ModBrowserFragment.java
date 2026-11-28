@@ -58,7 +58,7 @@ import java.util.Set;
 public class ModBrowserFragment extends Fragment {
     public static final String TAG = "ModBrowserFragment";
 
-    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.7";
+    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.8";
     private static final String API = "https://api.modrinth.com/v2";
     private static final String CDN_PREFIX = "https://cdn.modrinth.com/";
     private static final String[] LOADERS = {"fabric", "forge", "neoforge", "quilt"};
@@ -81,6 +81,7 @@ public class ModBrowserFragment extends Fragment {
     private boolean mWorkerRunning = false;
     private final List<String> mFinished = new ArrayList<>();
     private Button mQueueButton;
+    private FrameLayout mOverlay;
     private ProgressBar mProgress;
     private LinearLayout mResults;
     private volatile boolean mBusy = false;
@@ -583,52 +584,72 @@ public class ModBrowserFragment extends Fragment {
         }).start();
     }
 
-    /** Lets the user pick a file version of the mod. Toggles between all and stable only. */
+    /** Version picker, drawn as an in-app sheet with the same card style as the menu. */
     private void showVersionPicker(final String projectId, final String title,
                                    final JSONArray versions, final String mc, final String loader,
                                    final Set<String> installedNames, final boolean onlyStable) {
-        final List<JSONObject> shown = new ArrayList<>();
+        LinearLayout sheet = newSheet(title + "  \u00b7  s\u00fcr\u00fc se\u00e7");
+
+        LinearLayout chipRow = new LinearLayout(requireContext());
+        chipRow.setOrientation(LinearLayout.HORIZONTAL);
+        TextView allChip = chip("T\u00fcm s\u00fcr\u00fcmler", !onlyStable);
+        allChip.setOnClickListener(v -> {
+            if (onlyStable) showVersionPicker(projectId, title, versions, mc, loader, installedNames, false);
+        });
+        TextView stableChip = chip("Sadece kararl\u0131", onlyStable);
+        stableChip.setOnClickListener(v -> {
+            if (!onlyStable) showVersionPicker(projectId, title, versions, mc, loader, installedNames, true);
+        });
+        LinearLayout.LayoutParams chipParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        chipParams.rightMargin = dp(8);
+        chipRow.addView(allChip, chipParams);
+        chipRow.addView(stableChip, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        sheet.addView(chipRow, lp(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 4));
+
+        ScrollView scroll = new ScrollView(requireContext());
+        LinearLayout list = new LinearLayout(requireContext());
+        list.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(list, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        sheet.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        int shownCount = 0;
         for (int i = 0; i < versions.length(); i++) {
             JSONObject v = versions.optJSONObject(i);
             if (v == null) continue;
             if (onlyStable && !"release".equals(v.optString("version_type"))) continue;
-            shown.add(v);
-        }
-        final String[] labels = new String[shown.size()];
-        for (int i = 0; i < shown.size(); i++) {
-            JSONObject v = shown.get(i);
+            final JSONObject chosen = v;
             String number = v.optString("version_number", "?");
             String dateStr = v.optString("date_published", "");
             if (dateStr.length() >= 10) dateStr = dateStr.substring(0, 10);
-            StringBuilder sb = new StringBuilder();
-            if (i == 0) sb.append("En yeni  ");
-            sb.append(number).append("  [").append(typeLabel(v.optString("version_type"))).append("]");
-            if (!dateStr.isEmpty()) sb.append("  \u00b7  ").append(dateStr);
-            if (installedNames.contains(primaryFileName(v))) sb.append("  \u2713 y\u00fckl\u00fc");
-            labels[i] = sb.toString();
+            StringBuilder sub = new StringBuilder(typeLabel(v.optString("version_type")));
+            if (!dateStr.isEmpty()) sub.append("  \u00b7  ").append(dateStr);
+            if (shownCount == 0) sub.append("  \u00b7  en yeni");
+            boolean installed = installedNames.contains(primaryFileName(v));
+            if (installed) sub.append("  \u00b7  \u2713 y\u00fckl\u00fc");
+            list.addView(row(number, sub.toString(),
+                    installed ? "EKLE" : "SE\u00c7", COLOR_GREEN, COLOR_GREEN_DARK_TEXT, () -> {
+                        enqueue(new QueueItem(projectId,
+                                title + " " + chosen.optString("version_number", ""),
+                                chosen.toString(), mc, loader));
+                        closeSheet();
+                    }), lp(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 8));
+            shownCount++;
+        }
+        if (shownCount == 0) {
+            list.addView(infoCard(onlyStable ? "Kararl\u0131 s\u00fcr\u00fcm yok."
+                    : "Bu s\u00fcr\u00fcm i\u00e7in dosya yok."),
+                    lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 8));
         }
 
-        android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(requireContext())
-                .setTitle(title + " - s\u00fcr\u00fc se\u00e7")
-                .setNegativeButton("\u0130ptal", null);
-        if (labels.length == 0) {
-            b.setMessage(onlyStable ? "Kararl\u0131 s\u00fcr\u00fcm yok." : "Bu s\u00fcr\u00fcm i\u00e7in dosya yok.");
-        } else {
-            b.setItems(labels, (dlg, which) -> {
-                JSONObject chosen = shown.get(which);
-                enqueue(new QueueItem(projectId,
-                        title + " " + chosen.optString("version_number", ""),
-                        chosen.toString(), mc, loader));
-            });
-        }
-        if (onlyStable) {
-            b.setNeutralButton("T\u00fcm s\u00fcr\u00fcmler", (dlg, w) ->
-                    showVersionPicker(projectId, title, versions, mc, loader, installedNames, false));
-        } else {
-            b.setNeutralButton("Sadece kararl\u0131", (dlg, w) ->
-                    showVersionPicker(projectId, title, versions, mc, loader, installedNames, true));
-        }
-        b.show();
+        sheet.addView(sheetButton("KAPAT", COLOR_CHIP, "#FFFFFF", this::closeSheet),
+                lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(44), 8));
+        openSheet(sheet);
     }
 
     private static String typeLabel(String type) {
@@ -794,62 +815,229 @@ public class ModBrowserFragment extends Fragment {
     }
 
     private void showQueue() {
-        final List<QueueItem> snapshot = new ArrayList<>();
-        synchronized (mQueue) {
-            snapshot.addAll(mQueue);
-        }
-        android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(requireContext())
-                .setNegativeButton("Kapat", null)
-                .setPositiveButton("Ge\u00e7mi\u015f", (dlg, w) -> showHistory());
-        if (snapshot.isEmpty()) {
-            b.setTitle("\u0130\u015f kuyru\u011fu")
-                    .setMessage("Kuyruk bo\u015f. Bir modun \u0130ND\u0130R'ine basarak s\u00fcr\u00fcm se\u00e7.");
-        } else {
-            b.setTitle("\u0130\u015f kuyru\u011fu (dokunarak \u00e7\u0131kar)");
-            b.setNeutralButton("Hepsini temizle", (dlg, w) -> {
-                synchronized (mQueue) {
-                    mQueue.clear();
-                }
-                updateQueueButton();
-                setStatus("Bekleyen i\u015fler temizlendi. \u00c7al\u0131\u015fan i\u015f tamamlanacak.");
-            });
-            String[] labels = new String[snapshot.size()];
-            for (int i = 0; i < snapshot.size(); i++) {
-                labels[i] = (i + 1) + ". " + snapshot.get(i).title;
-            }
-            b.setItems(labels, (dlg, which) -> {
-                QueueItem item = snapshot.get(which);
-                boolean removed;
-                synchronized (mQueue) {
-                    removed = mQueue.remove(item);
-                }
-                updateQueueButton();
-                setStatus(removed
-                        ? "Kuyruktan \u00e7\u0131kar\u0131ld\u0131: " + item.title
-                        : "Bu i\u015f zaten ba\u015flad\u0131.");
-            });
-        }
-        b.show();
+        showQueueSheet(false);
     }
 
-    private void showHistory() {
-        final List<String> lines = new ArrayList<>();
-        synchronized (mFinished) {
-            lines.addAll(mFinished);
-        }
-        new android.app.AlertDialog.Builder(requireContext())
-                .setTitle("Ge\u00e7mi\u015f")
-                .setMessage(lines.isEmpty()
-                        ? "Hen\u00fcz bir \u015fey indirilmedi."
-                        : TextUtils.join("\n", lines))
-                .setNeutralButton("Temizle", (dlg, w) -> {
+    private void showQueueSheet(final boolean historyTab) {
+        LinearLayout sheet = newSheet(historyTab ? "Ge\u00e7mi\u015f" : "\u0130\u015f kuyru\u011fu");
+
+        LinearLayout chipRow = new LinearLayout(requireContext());
+        chipRow.setOrientation(LinearLayout.HORIZONTAL);
+        TextView queueChip = chip("Kuyruk", !historyTab);
+        queueChip.setOnClickListener(v -> {
+            if (historyTab) showQueueSheet(false);
+        });
+        TextView historyChip = chip("Ge\u00e7mi\u015f", historyTab);
+        historyChip.setOnClickListener(v -> {
+            if (!historyTab) showQueueSheet(true);
+        });
+        LinearLayout.LayoutParams chipParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        chipParams.rightMargin = dp(8);
+        chipRow.addView(queueChip, chipParams);
+        chipRow.addView(historyChip, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        sheet.addView(chipRow, lp(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 4));
+
+        ScrollView scroll = new ScrollView(requireContext());
+        LinearLayout list = new LinearLayout(requireContext());
+        list.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(list, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        sheet.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        final LinearLayout.LayoutParams cardParams = lp(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 8);
+
+        if (!historyTab) {
+            final List<QueueItem> snapshot = new ArrayList<>();
+            synchronized (mQueue) {
+                snapshot.addAll(mQueue);
+            }
+            if (snapshot.isEmpty()) {
+                list.addView(infoCard("Kuyruk bo\u015f. Bir modun \u0130ND\u0130R'ine basarak s\u00fcr\u00fcm se\u00e7."),
+                        cardParams);
+            }
+            for (int i = 0; i < snapshot.size(); i++) {
+                final QueueItem item = snapshot.get(i);
+                list.addView(row(item.title, "S\u0131rada " + (i + 1),
+                        "S\u0130L", "#8C2F2F", "#FFFFFF", () -> {
+                            boolean removed;
+                            synchronized (mQueue) {
+                                removed = mQueue.remove(item);
+                            }
+                            updateQueueButton();
+                            setStatus(removed
+                                    ? "Kuyruktan \u00e7\u0131kar\u0131ld\u0131: " + item.title
+                                    : "Bu i\u015f zaten ba\u015flad\u0131.");
+                            showQueueSheet(false);
+                        }), cardParams);
+            }
+            if (!snapshot.isEmpty()) {
+                sheet.addView(sheetButton("HEPS\u0130N\u0130 TEM\u0130ZLE", "#8C2F2F", "#FFFFFF", () -> {
+                    synchronized (mQueue) {
+                        mQueue.clear();
+                    }
+                    updateQueueButton();
+                    setStatus("Bekleyen i\u015fler temizlendi. \u00c7al\u0131\u015fan i\u015f tamamlanacak.");
+                    showQueueSheet(false);
+                }), lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(44), 8));
+            }
+        } else {
+            final List<String> lines = new ArrayList<>();
+            synchronized (mFinished) {
+                lines.addAll(mFinished);
+            }
+            if (lines.isEmpty()) {
+                list.addView(infoCard("Hen\u00fcz bir \u015fey indirilmedi."), cardParams);
+            }
+            for (String line : lines) {
+                list.addView(infoCard(line), cardParams);
+            }
+            if (!lines.isEmpty()) {
+                sheet.addView(sheetButton("TEM\u0130ZLE", COLOR_CHIP, "#FFFFFF", () -> {
                     synchronized (mFinished) {
                         mFinished.clear();
                     }
                     setStatus("Ge\u00e7mi\u015f temizlendi.");
-                })
-                .setNegativeButton("Kapat", null)
-                .show();
+                    showQueueSheet(true);
+                }), lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(44), 8));
+            }
+        }
+
+        sheet.addView(sheetButton("KAPAT", COLOR_CHIP, "#FFFFFF", this::closeSheet),
+                lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(44), 8));
+        openSheet(sheet);
+    }
+
+    // ---------- sheet and card helpers (same look as the menu) ----------
+
+    private LinearLayout newSheet(String titleText) {
+        LinearLayout sheet = new LinearLayout(requireContext());
+        sheet.setOrientation(LinearLayout.VERTICAL);
+        sheet.setClickable(true);
+        float r = dp(22);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor("#1E1E1E"));
+        bg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+        sheet.setBackground(bg);
+        sheet.setPadding(dp(16), dp(10), dp(16), dp(16));
+
+        View handle = new View(requireContext());
+        handle.setBackground(rounded("#4A4A4A", 3));
+        LinearLayout.LayoutParams handleParams = new LinearLayout.LayoutParams(dp(40), dp(4));
+        handleParams.gravity = Gravity.CENTER_HORIZONTAL;
+        sheet.addView(handle, handleParams);
+
+        TextView heading = new TextView(requireContext());
+        heading.setText(titleText);
+        heading.setTextSize(18);
+        heading.setTextColor(Color.WHITE);
+        heading.setSingleLine(true);
+        heading.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        heading.setPadding(0, dp(12), 0, dp(8));
+        sheet.addView(heading, lp(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0));
+        return sheet;
+    }
+
+    private void openSheet(LinearLayout sheet) {
+        closeSheet();
+        FrameLayout overlay = new FrameLayout(requireContext());
+        overlay.setBackgroundColor(Color.parseColor("#99000000"));
+        overlay.setOnClickListener(v -> closeSheet());
+        int height = (int) (getResources().getDisplayMetrics().heightPixels * 0.78f);
+        overlay.addView(sheet, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, height, Gravity.BOTTOM));
+        ViewGroup host = (ViewGroup) requireActivity().findViewById(android.R.id.content);
+        host.addView(overlay, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        mOverlay = overlay;
+    }
+
+    private void closeSheet() {
+        if (mOverlay != null) {
+            ViewGroup parent = (ViewGroup) mOverlay.getParent();
+            if (parent != null) parent.removeView(mOverlay);
+            mOverlay = null;
+        }
+    }
+
+    @Override
+    public void onDestroyView() {
+        closeSheet();
+        super.onDestroyView();
+    }
+
+    private TextView chip(String text, boolean selected) {
+        TextView c = new TextView(requireContext());
+        c.setText(text);
+        c.setTextSize(13);
+        c.setPadding(dp(14), dp(7), dp(14), dp(7));
+        c.setBackground(rounded(selected ? COLOR_GREEN : COLOR_CHIP, 20));
+        c.setTextColor(Color.parseColor(selected ? COLOR_GREEN_DARK_TEXT : "#FFFFFF"));
+        return c;
+    }
+
+    private TextView infoCard(String text) {
+        TextView t = new TextView(requireContext());
+        t.setText(text);
+        t.setTextSize(13);
+        t.setTextColor(Color.parseColor(COLOR_MUTED));
+        t.setBackground(rounded(COLOR_CARD, 14));
+        t.setPadding(dp(14), dp(12), dp(14), dp(12));
+        return t;
+    }
+
+    private Button sheetButton(String text, String bg, String fg, Runnable onClick) {
+        Button b = new Button(requireContext());
+        b.setText(text);
+        b.setTextSize(13);
+        b.setTextColor(Color.parseColor(fg));
+        b.setBackground(rounded(bg, 20));
+        b.setOnClickListener(v -> onClick.run());
+        return b;
+    }
+
+    /** A menu-style card: title, subtitle, and one rounded action button on the right. */
+    private LinearLayout row(String title, String subtitle, String actionText,
+                             String actionBg, String actionFg, Runnable onAction) {
+        LinearLayout card = new LinearLayout(requireContext());
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setBackground(rounded(COLOR_CARD, 14));
+        card.setPadding(dp(14), dp(12), dp(12), dp(12));
+
+        LinearLayout textCol = new LinearLayout(requireContext());
+        textCol.setOrientation(LinearLayout.VERTICAL);
+
+        TextView titleView = new TextView(requireContext());
+        titleView.setText(title);
+        titleView.setTextSize(16);
+        titleView.setTextColor(Color.WHITE);
+        titleView.setSingleLine(true);
+        titleView.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        textCol.addView(titleView);
+
+        TextView subView = new TextView(requireContext());
+        subView.setText(subtitle);
+        subView.setTextSize(12);
+        subView.setTextColor(Color.parseColor(COLOR_MUTED));
+        subView.setSingleLine(true);
+        subView.setEllipsize(TextUtils.TruncateAt.END);
+        textCol.addView(subView);
+
+        LinearLayout.LayoutParams textParams = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        textParams.rightMargin = dp(8);
+        card.addView(textCol, textParams);
+
+        Button action = sheetButton(actionText, actionBg, actionFg, onAction);
+        action.setTextSize(12);
+        card.addView(action, new LinearLayout.LayoutParams(dp(84), dp(40)));
+        return card;
     }
 
     // ---------- version based install ----------
