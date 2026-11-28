@@ -67,7 +67,7 @@ import java.util.Set;
 public class ModBrowserFragment extends Fragment {
     public static final String TAG = "ModBrowserFragment";
 
-    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.12";
+    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.13";
     private static final String API = "https://api.modrinth.com/v2";
     private static final String CDN_PREFIX = "https://cdn.modrinth.com/";
     private static final String[] LOADERS = {"fabric", "forge", "neoforge", "quilt"};
@@ -91,6 +91,13 @@ public class ModBrowserFragment extends Fragment {
     private final List<String> mFinished = new ArrayList<>();
     private Button mQueueButton;
     private FrameLayout mOverlay;
+    private TextView mIssueBanner;
+    private List<String> mLastConflicts = new ArrayList<>();
+    private Map<String, String> mLastMissing = new LinkedHashMap<>();
+    private Map<String, String> mLastTitles = new HashMap<>();
+    private int mLastUnknown = 0;
+    private String mLastVersion = "";
+    private String mLastLoader = "";
     private final ActivityResultLauncher<String[]> mPickJar =
             registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
                 if (uri != null) importJar(uri);
@@ -289,9 +296,16 @@ public class ModBrowserFragment extends Fragment {
         importButton.setOnClickListener(v -> mPickJar.launch(new String[]{"*/*"}));
         root.addView(importButton, lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(44), 8));
 
-        Button checkButton = styledActionButton("UYUMLULUK KONTROLÜ");
-        checkButton.setOnClickListener(v -> checkCompatibility());
-        root.addView(checkButton, lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(44), 8));
+        mIssueBanner = new TextView(requireContext());
+        mIssueBanner.setTextSize(13);
+        mIssueBanner.setTextColor(Color.WHITE);
+        mIssueBanner.setBackground(rounded("#8C2F2F", 14));
+        mIssueBanner.setPadding(dp(14), dp(10), dp(14), dp(10));
+        mIssueBanner.setVisibility(View.GONE);
+        mIssueBanner.setOnClickListener(v -> showCompatibilitySheet(mLastConflicts, mLastMissing,
+                mLastTitles, mLastUnknown, mLastVersion, mLastLoader));
+        root.addView(mIssueBanner, lp(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 8));
 
         // Results list (scrolls)
         ScrollView scroll = new ScrollView(requireContext());
@@ -422,6 +436,7 @@ public class ModBrowserFragment extends Fragment {
                         info += "\nEksik olan\u0131 a\u015fa\u011f\u0131dan elle ayarla.";
                     }
                     setProfileInfo(info);
+                    runAutoCheck();
                 });
             } catch (Exception e) {
                 ui(() -> setProfileInfo("Profil okunamad\u0131, s\u00fcr\u00fcm\u00fc elle yaz."));
@@ -826,6 +841,7 @@ public class ModBrowserFragment extends Fragment {
             }
             ui(() -> setWorking(false));
             updateQueueButton();
+            runAutoCheck();
         }
     }
 
@@ -1223,6 +1239,7 @@ public class ModBrowserFragment extends Fragment {
                 .setPositiveButton("Sil", (d, w) -> {
                     if (file.delete()) {
                         mResults.removeView(row);
+                        runAutoCheck();
                         setStatus(file.getName() + " silindi.");
                     } else {
                         setStatus("Silinemedi: " + file.getName());
@@ -1295,6 +1312,7 @@ public class ModBrowserFragment extends Fragment {
                     throw new Exception("Dosya kaydedilemedi");
                 }
                 ui(() -> setStatus("\u0130\u00e7e aktar\u0131ld\u0131: " + name));
+                runAutoCheck();
             } catch (Exception e) {
                 final String msg = "Hata: " + e.getMessage();
                 ui(() -> setStatus(msg));
@@ -1308,15 +1326,31 @@ public class ModBrowserFragment extends Fragment {
     // ---------- compatibility check ----------
 
     private void checkCompatibility() {
-        if (mBusy) {
-            setStatus("Bir i\u015flem s\u00fcr\u00fcyor, l\u00fctfen bekle.");
-            return;
+        runCompatibilityCheck(false);
+    }
+
+    /** Runs the check in the background without blocking anything, then refreshes the banner. */
+    private void runAutoCheck() {
+        ui(() -> runCompatibilityCheck(true));
+    }
+
+    /**
+     * silent = true: automatic check, only updates the banner.
+     * silent = false: manual check, shows status and opens the result sheet.
+     * Must be called on the UI thread (it reads the version and loader fields).
+     */
+    private void runCompatibilityCheck(final boolean silent) {
+        if (!silent) {
+            if (mBusy) {
+                setStatus("Bir i\u015flem s\u00fcr\u00fcyor, l\u00fctfen bekle.");
+                return;
+            }
+            mBusy = true;
+            setWorking(true);
+            setStatus("Modlar kontrol ediliyor...");
         }
         final String version = cleanVersion(mVersion.getText().toString().trim());
         final String loader = LOADERS[mLoaderIndex];
-        mBusy = true;
-        setWorking(true);
-        setStatus("Modlar kontrol ediliyor...");
         new Thread(() -> {
             try {
                 Instance instance = Instances.loadSelectedInstance();
@@ -1373,7 +1407,7 @@ public class ModBrowserFragment extends Fragment {
                     }
                 }
 
-                // 3) get readable names for the missing mods
+                // 3) readable names for the missing mods
                 Map<String, String> titles = new HashMap<>();
                 if (!missing.isEmpty()) {
                     JSONArray ids = new JSONArray(missing.keySet());
@@ -1389,16 +1423,50 @@ public class ModBrowserFragment extends Fragment {
                 final Map<String, String> missingList = missing;
                 final Map<String, String> titleMap = titles;
                 final int unknown = unknownCount;
-                ui(() -> showCompatibilitySheet(conflictList, missingList, titleMap, unknown,
-                        version, loader));
+                ui(() -> {
+                    mLastConflicts = conflictList;
+                    mLastMissing = missingList;
+                    mLastTitles = titleMap;
+                    mLastUnknown = unknown;
+                    mLastVersion = version;
+                    mLastLoader = loader;
+                    updateBanner();
+                    if (!silent) {
+                        showCompatibilitySheet(conflictList, missingList, titleMap, unknown,
+                                version, loader);
+                    }
+                });
             } catch (Exception e) {
-                final String msg = "Hata: " + e.getMessage();
-                ui(() -> setStatus(msg));
+                if (silent) {
+                    ui(() -> {
+                        mLastConflicts = new ArrayList<>();
+                        mLastMissing = new LinkedHashMap<>();
+                        updateBanner();
+                    });
+                } else {
+                    final String msg = "Hata: " + e.getMessage();
+                    ui(() -> setStatus(msg));
+                }
             } finally {
-                mBusy = false;
-                ui(() -> setWorking(false));
+                if (!silent) {
+                    mBusy = false;
+                    ui(() -> setWorking(false));
+                }
             }
         }).start();
+    }
+
+    private void updateBanner() {
+        if (mIssueBanner == null) return;
+        int c = mLastConflicts.size();
+        int m = mLastMissing.size();
+        if (c + m == 0) {
+            mIssueBanner.setVisibility(View.GONE);
+            return;
+        }
+        mIssueBanner.setText("\u26a0  " + c + " \u00e7ak\u0131\u015fma, " + m
+                + " eksik ba\u011f\u0131ml\u0131l\u0131k bulundu. G\u00f6rmek i\u00e7in dokun.");
+        mIssueBanner.setVisibility(View.VISIBLE);
     }
 
     private void showCompatibilitySheet(final List<String> conflicts, final Map<String, String> missing,
@@ -1605,6 +1673,7 @@ public class ModBrowserFragment extends Fragment {
                 }
                 final String finalSummary = summary;
                 ui(() -> setStatus(finalSummary));
+                runAutoCheck();
             } catch (Exception e) {
                 final String msg = "Hata: " + e.getMessage();
                 ui(() -> setStatus(msg));
