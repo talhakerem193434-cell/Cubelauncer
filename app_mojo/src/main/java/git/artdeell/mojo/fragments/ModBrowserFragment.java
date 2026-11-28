@@ -2,7 +2,11 @@ package git.artdeell.mojo.fragments;
 
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.content.Context;
+import android.database.Cursor;
 import android.graphics.Color;
+import android.net.Uri;
+import android.provider.OpenableColumns;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.text.TextUtils;
@@ -22,6 +26,8 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.Nullable;
 import androidx.fragment.app.Fragment;
 
@@ -59,7 +65,7 @@ import java.util.Set;
 public class ModBrowserFragment extends Fragment {
     public static final String TAG = "ModBrowserFragment";
 
-    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.10";
+    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.11";
     private static final String API = "https://api.modrinth.com/v2";
     private static final String CDN_PREFIX = "https://cdn.modrinth.com/";
     private static final String[] LOADERS = {"fabric", "forge", "neoforge", "quilt"};
@@ -83,6 +89,10 @@ public class ModBrowserFragment extends Fragment {
     private final List<String> mFinished = new ArrayList<>();
     private Button mQueueButton;
     private FrameLayout mOverlay;
+    private final ActivityResultLauncher<String[]> mPickJar =
+            registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
+                if (uri != null) importJar(uri);
+            });
     private ProgressBar mProgress;
     private LinearLayout mResults;
     private volatile boolean mBusy = false;
@@ -272,6 +282,10 @@ public class ModBrowserFragment extends Fragment {
 
         root.addView(actionRow, lp(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 8));
+
+        Button importButton = styledActionButton("DOSYADAN MOD EKLE");
+        importButton.setOnClickListener(v -> mPickJar.launch(new String[]{"*/*"}));
+        root.addView(importButton, lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(44), 8));
 
         // Results list (scrolls)
         ScrollView scroll = new ScrollView(requireContext());
@@ -1210,6 +1224,79 @@ public class ModBrowserFragment extends Fragment {
                 })
                 .setNegativeButton("Vazge\u00e7", null)
                 .show();
+    }
+
+    // ---------- import a jar from storage ----------
+
+    private static String displayName(Context ctx, Uri uri) {
+        try (Cursor c = ctx.getContentResolver().query(uri, null, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                int idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (idx >= 0) return c.getString(idx);
+            }
+        } catch (Exception ignored) {
+            // fall through, caller handles null
+        }
+        return null;
+    }
+
+    private void importJar(final Uri uri) {
+        if (mBusy) {
+            setStatus("Bir i\u015flem s\u00fcr\u00fcyor, l\u00fctfen bekle.");
+            return;
+        }
+        final Context ctx = requireContext();
+        mBusy = true;
+        setWorking(true);
+        setStatus("Mod i\u00e7e aktar\u0131l\u0131yor...");
+        new Thread(() -> {
+            try {
+                String rawName = displayName(ctx, uri);
+                if (rawName == null || !rawName.toLowerCase(java.util.Locale.US).endsWith(".jar")) {
+                    throw new Exception("Sadece .jar dosyas\u0131 se\u00e7ebilirsin");
+                }
+                final String name = rawName.replace("/", "_").replace("\\", "_");
+
+                Instance instance = Instances.loadSelectedInstance();
+                if (instance == null) throw new Exception("Se\u00e7ili profil yok");
+                File modsDir = new File(instance.getGameDirectory(), "mods");
+                if (!modsDir.isDirectory() && !modsDir.mkdirs()) {
+                    throw new Exception("mods klas\u00f6r\u00fc olu\u015fturulamad\u0131");
+                }
+                File dest = new File(modsDir, name);
+                if (dest.exists()) throw new Exception(name + " zaten mods klas\u00f6r\u00fcnde");
+
+                File tmp = new File(modsDir, name + ".part");
+                try (InputStream in = ctx.getContentResolver().openInputStream(uri)) {
+                    if (in == null) throw new Exception("Dosya a\u00e7\u0131lamad\u0131");
+                    int b1 = in.read();
+                    int b2 = in.read();
+                    // a .jar is a zip archive, so it must start with "PK"
+                    if (b1 != 'P' || b2 != 'K') throw new Exception("Ge\u00e7erli bir jar de\u011fil");
+                    try (OutputStream out = new FileOutputStream(tmp)) {
+                        out.write(b1);
+                        out.write(b2);
+                        byte[] buf = new byte[16384];
+                        int n;
+                        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                    }
+                } catch (Exception e) {
+                    tmp.delete();
+                    throw e;
+                }
+                if (!tmp.renameTo(dest)) {
+                    tmp.delete();
+                    throw new Exception("Dosya kaydedilemedi");
+                }
+                ui(() -> setStatus("\u0130\u00e7e aktar\u0131ld\u0131: " + name));
+            } catch (Exception e) {
+                final String msg = "Hata: " + e.getMessage();
+                ui(() -> setStatus(msg));
+            } finally {
+                mBusy = false;
+                ui(() -> setWorking(false));
+            }
+        }).start();
     }
 
     // ---------- update ----------
