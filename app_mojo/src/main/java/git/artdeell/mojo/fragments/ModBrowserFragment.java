@@ -39,6 +39,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.security.MessageDigest;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -57,7 +58,7 @@ import java.util.Set;
 public class ModBrowserFragment extends Fragment {
     public static final String TAG = "ModBrowserFragment";
 
-    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.5";
+    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.6";
     private static final String API = "https://api.modrinth.com/v2";
     private static final String CDN_PREFIX = "https://cdn.modrinth.com/";
     private static final String[] LOADERS = {"fabric", "forge", "neoforge", "quilt"};
@@ -76,6 +77,8 @@ public class ModBrowserFragment extends Fragment {
     private TextView[] mChips;
     private TextView mStatus;
     private TextView mProfileInfo;
+    private final ArrayDeque<QueueItem> mQueue = new ArrayDeque<>();
+    private boolean mWorkerRunning = false;
     private ProgressBar mProgress;
     private LinearLayout mResults;
     private volatile boolean mBusy = false;
@@ -254,7 +257,14 @@ public class ModBrowserFragment extends Fragment {
         installedButton.setOnClickListener(v -> showInstalled());
         LinearLayout.LayoutParams installedParams = new LinearLayout.LayoutParams(0, dp(44), 1f);
         installedParams.leftMargin = dp(4);
+        installedParams.rightMargin = dp(4);
         actionRow.addView(installedButton, installedParams);
+
+        Button queueButton = styledActionButton("KUYRUK");
+        queueButton.setOnClickListener(v -> showQueue());
+        LinearLayout.LayoutParams queueParams = new LinearLayout.LayoutParams(0, dp(44), 1f);
+        queueParams.leftMargin = dp(4);
+        actionRow.addView(queueButton, queueParams);
 
         root.addView(actionRow, lp(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 8));
@@ -548,54 +558,196 @@ public class ModBrowserFragment extends Fragment {
 
     private void install(final String projectId, final String name,
                          final String version, final String loader) {
-        if (mBusy) {
-            setStatus("Bir i\u015flem s\u00fcr\u00fcyor, l\u00fctfen bekle.");
-            return;
-        }
         if (version.isEmpty()) {
             setStatus("\u00d6nce Minecraft s\u00fcr\u00fcm\u00fcn\u00fc yaz (\u00f6rn. 1.20.1).");
             return;
         }
-        mBusy = true;
-        setWorking(true);
-        setStatus(name + " indiriliyor...");
+        setStatus(name + " i\u00e7in s\u00fcr\u00fcmler al\u0131n\u0131yor...");
         new Thread(() -> {
             try {
-                Instance instance = Instances.loadSelectedInstance();
-                if (instance == null) throw new Exception("Se\u00e7ili profil yok");
-                File modsDir = new File(instance.getGameDirectory(), "mods");
-                if (!modsDir.isDirectory() && !modsDir.mkdirs()) {
-                    throw new Exception("mods klas\u00f6r\u00fc olu\u015fturulamad\u0131");
-                }
-                Set<String> done = new HashSet<>();
-                final int count = installProject(projectId, version, loader, modsDir, done, 0);
-                ui(() -> setStatus("Bitti: " + count
-                        + " dosya indirildi (gerekli ba\u011f\u0131ml\u0131l\u0131klar dahil)."));
+                final JSONArray versions = fetchVersions(projectId, version, loader);
+                ui(() -> {
+                    if (versions.length() == 0) {
+                        setStatus("Bu s\u00fcr\u00fcm ve y\u00fckleyici i\u00e7in dosya yok.");
+                    } else {
+                        showVersionPicker(projectId, name, versions, version, loader);
+                    }
+                });
             } catch (Exception e) {
                 final String msg = "Hata: " + e.getMessage();
                 ui(() -> setStatus(msg));
-            } finally {
-                mBusy = false;
-                ui(() -> setWorking(false));
             }
         }).start();
     }
 
-    private int installProject(String projectId, String version, String loader, File modsDir,
-                               Set<String> done, int depth) throws Exception {
-        if (depth > 8 || !done.add(projectId)) return 0;
+    /** Lets the user pick a specific file version of the mod, then queues it. */
+    private void showVersionPicker(final String projectId, final String title,
+                                   final JSONArray versions, final String mc, final String loader) {
+        final String[] labels = new String[versions.length()];
+        for (int i = 0; i < versions.length(); i++) {
+            JSONObject v = versions.optJSONObject(i);
+            String number = v == null ? "?" : v.optString("version_number", "?");
+            String dateStr = v == null ? "" : v.optString("date_published", "");
+            if (dateStr.length() >= 10) dateStr = dateStr.substring(0, 10);
+            labels[i] = (i == 0 ? "En yeni: " : "") + number
+                    + (dateStr.isEmpty() ? "" : "  \u00b7  " + dateStr);
+        }
+        new android.app.AlertDialog.Builder(requireContext())
+                .setTitle(title + " - s\u00fcr\u00fc se\u00e7")
+                .setItems(labels, (dlg, which) -> {
+                    JSONObject chosen = versions.optJSONObject(which);
+                    if (chosen == null) return;
+                    enqueue(new QueueItem(projectId,
+                            title + " " + chosen.optString("version_number", ""),
+                            chosen.toString(), mc, loader));
+                })
+                .setNegativeButton("\u0130ptal", null)
+                .show();
+    }
 
+    // ---------- queue ----------
+
+    private static final class QueueItem {
+        final String projectId;
+        final String title;
+        final String versionJson;
+        final String mc;
+        final String loader;
+
+        QueueItem(String projectId, String title, String versionJson, String mc, String loader) {
+            this.projectId = projectId;
+            this.title = title;
+            this.versionJson = versionJson;
+            this.mc = mc;
+            this.loader = loader;
+        }
+    }
+
+    private void enqueue(QueueItem item) {
+        int size;
+        synchronized (mQueue) {
+            mQueue.add(item);
+            size = mQueue.size();
+        }
+        setStatus("Kuyru\u011fa eklendi: " + item.title + " (s\u0131rada " + size + ")");
+        startWorkerIfIdle();
+    }
+
+    private void startWorkerIfIdle() {
+        synchronized (mQueue) {
+            if (mWorkerRunning || mQueue.isEmpty()) return;
+            mWorkerRunning = true;
+            mBusy = true;
+        }
+        ui(() -> setWorking(true));
+        new Thread(this::runQueue).start();
+    }
+
+    /** Processes queued items one by one until the queue is empty. */
+    private void runQueue() {
+        try {
+            Instance instance = Instances.loadSelectedInstance();
+            if (instance == null) throw new Exception("Se\u00e7ili profil yok");
+            File modsDir = new File(instance.getGameDirectory(), "mods");
+            if (!modsDir.isDirectory() && !modsDir.mkdirs()) {
+                throw new Exception("mods klas\u00f6r\u00fc olu\u015fturulamad\u0131");
+            }
+            while (true) {
+                QueueItem next;
+                synchronized (mQueue) {
+                    next = mQueue.poll();
+                    if (next == null) {
+                        mWorkerRunning = false;
+                        break;
+                    }
+                }
+                final QueueItem item = next;
+                ui(() -> setStatus("\u0130ndiriliyor: " + item.title));
+                try {
+                    int count = installQueueItem(item, modsDir);
+                    final String doneMsg = "Bitti: " + item.title + " (" + count + " dosya)";
+                    ui(() -> setStatus(doneMsg));
+                } catch (Exception e) {
+                    final String msg = "Hata (" + item.title + "): " + e.getMessage();
+                    ui(() -> setStatus(msg));
+                }
+            }
+        } catch (Exception e) {
+            synchronized (mQueue) {
+                mWorkerRunning = false;
+            }
+            final String msg = "Hata: " + e.getMessage();
+            ui(() -> setStatus(msg));
+        } finally {
+            synchronized (mQueue) {
+                if (!mWorkerRunning) mBusy = false;
+            }
+            ui(() -> setWorking(false));
+        }
+    }
+
+    private int installQueueItem(QueueItem item, File modsDir) throws Exception {
+        JSONObject chosen = new JSONObject(item.versionJson);
+        return installVersion(item.projectId, chosen, item.mc, item.loader,
+                modsDir, new HashSet<String>(), 0);
+    }
+
+    private void showQueue() {
+        final List<String> lines = new ArrayList<>();
+        synchronized (mQueue) {
+            int n = 1;
+            for (QueueItem item : mQueue) {
+                lines.add(n + ". " + item.title);
+                n++;
+            }
+        }
+        String message = lines.isEmpty()
+                ? "Kuyruk bo\u015f."
+                : "S\u0131rada:\n" + TextUtils.join("\n", lines);
+        android.app.AlertDialog.Builder builder = new android.app.AlertDialog.Builder(requireContext())
+                .setTitle("\u0130\u015f kuyru\u011fu")
+                .setMessage(message)
+                .setNegativeButton("Kapat", null);
+        if (!lines.isEmpty()) {
+            builder.setPositiveButton("Bekleyenleri temizle", (dlg, w) -> {
+                synchronized (mQueue) {
+                    mQueue.clear();
+                }
+                setStatus("Bekleyen i\u015fler temizlendi. \u00c7al\u0131\u015fan i\u015f tamamlanacak.");
+            });
+        }
+        builder.show();
+    }
+
+    // ---------- version based install ----------
+
+    private static JSONArray fetchVersions(String projectId, String version, String loader)
+            throws Exception {
         String url = API + "/project/" + URLEncoder.encode(projectId, "UTF-8") + "/version"
                 + "?loaders=" + URLEncoder.encode("[\"" + loader + "\"]", "UTF-8")
                 + "&game_versions=" + URLEncoder.encode("[\"" + version + "\"]", "UTF-8");
-        JSONArray versions = new JSONArray(httpGet(url));
+        return new JSONArray(httpGet(url));
+    }
+
+    /** Installs the newest compatible version of a project (used for required dependencies). */
+    private int installProject(String projectId, String version, String loader, File modsDir,
+                               Set<String> done, int depth) throws Exception {
+        if (depth > 8 || done.contains(projectId)) return 0;
+        JSONArray versions = fetchVersions(projectId, version, loader);
         if (versions.length() == 0) {
             if (depth == 0) throw new Exception("Bu s\u00fcr\u00fcm ve y\u00fckleyici i\u00e7in uygun dosya yok");
             return 0;
         }
+        return installVersion(projectId, versions.getJSONObject(0), version, loader,
+                modsDir, done, depth);
+    }
 
-        JSONObject newest = versions.getJSONObject(0);
-        JSONArray files = newest.getJSONArray("files");
+    /** Downloads one specific version's file and then its required dependencies. */
+    private int installVersion(String projectId, JSONObject chosen, String version, String loader,
+                               File modsDir, Set<String> done, int depth) throws Exception {
+        if (depth > 8 || !done.add(projectId)) return 0;
+
+        JSONArray files = chosen.getJSONArray("files");
         if (files.length() == 0) return 0;
         JSONObject file = files.getJSONObject(0);
         for (int i = 0; i < files.length(); i++) {
@@ -622,7 +774,7 @@ public class ModBrowserFragment extends Fragment {
             count++;
         }
 
-        JSONArray deps = newest.optJSONArray("dependencies");
+        JSONArray deps = chosen.optJSONArray("dependencies");
         if (deps != null) {
             for (int i = 0; i < deps.length(); i++) {
                 JSONObject d = deps.getJSONObject(i);
