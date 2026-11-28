@@ -50,6 +50,8 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -65,7 +67,7 @@ import java.util.Set;
 public class ModBrowserFragment extends Fragment {
     public static final String TAG = "ModBrowserFragment";
 
-    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.11";
+    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.12";
     private static final String API = "https://api.modrinth.com/v2";
     private static final String CDN_PREFIX = "https://cdn.modrinth.com/";
     private static final String[] LOADERS = {"fabric", "forge", "neoforge", "quilt"};
@@ -286,6 +288,10 @@ public class ModBrowserFragment extends Fragment {
         Button importButton = styledActionButton("DOSYADAN MOD EKLE");
         importButton.setOnClickListener(v -> mPickJar.launch(new String[]{"*/*"}));
         root.addView(importButton, lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(44), 8));
+
+        Button checkButton = styledActionButton("UYUMLULUK KONTROLÜ");
+        checkButton.setOnClickListener(v -> checkCompatibility());
+        root.addView(checkButton, lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(44), 8));
 
         // Results list (scrolls)
         ScrollView scroll = new ScrollView(requireContext());
@@ -1295,6 +1301,173 @@ public class ModBrowserFragment extends Fragment {
             } finally {
                 mBusy = false;
                 ui(() -> setWorking(false));
+            }
+        }).start();
+    }
+
+    // ---------- compatibility check ----------
+
+    private void checkCompatibility() {
+        if (mBusy) {
+            setStatus("Bir i\u015flem s\u00fcr\u00fcyor, l\u00fctfen bekle.");
+            return;
+        }
+        final String version = cleanVersion(mVersion.getText().toString().trim());
+        final String loader = LOADERS[mLoaderIndex];
+        mBusy = true;
+        setWorking(true);
+        setStatus("Modlar kontrol ediliyor...");
+        new Thread(() -> {
+            try {
+                Instance instance = Instances.loadSelectedInstance();
+                if (instance == null) throw new Exception("Se\u00e7ili profil yok");
+                File modsDir = new File(instance.getGameDirectory(), "mods");
+                File[] jars = modsDir.listFiles((dir, fname) -> fname.endsWith(".jar"));
+                if (jars == null || jars.length == 0) {
+                    throw new Exception("mods klas\u00f6r\u00fcnde .jar yok");
+                }
+
+                // 1) identify installed jars on Modrinth by hash
+                Map<String, File> byHash = new HashMap<>();
+                JSONArray hashArray = new JSONArray();
+                for (File jar : jars) {
+                    String h = sha1(jar);
+                    byHash.put(h, jar);
+                    hashArray.put(h);
+                }
+                JSONObject body = new JSONObject();
+                body.put("hashes", hashArray);
+                body.put("algorithm", "sha1");
+                JSONObject found = new JSONObject(httpPost(API + "/version_files", body.toString()));
+
+                Map<String, String> installedProjects = new HashMap<>(); // project id -> file name
+                List<JSONObject> versions = new ArrayList<>();
+                int unknownCount = 0;
+                for (Map.Entry<String, File> e : byHash.entrySet()) {
+                    JSONObject v = found.optJSONObject(e.getKey());
+                    if (v == null) {
+                        unknownCount++;
+                        continue;
+                    }
+                    installedProjects.put(v.optString("project_id"), e.getValue().getName());
+                    versions.add(v);
+                }
+
+                // 2) look at what each installed mod says about the others
+                Set<String> conflicts = new LinkedHashSet<>();
+                Map<String, String> missing = new LinkedHashMap<>(); // missing project id -> asked by
+                for (JSONObject v : versions) {
+                    String owner = installedProjects.get(v.optString("project_id"));
+                    JSONArray deps = v.optJSONArray("dependencies");
+                    if (deps == null) continue;
+                    for (int i = 0; i < deps.length(); i++) {
+                        JSONObject d = deps.getJSONObject(i);
+                        if (d.isNull("project_id")) continue;
+                        String pid = d.getString("project_id");
+                        String type = d.optString("dependency_type");
+                        if ("incompatible".equals(type) && installedProjects.containsKey(pid)) {
+                            conflicts.add(owner + "  \u2194  " + installedProjects.get(pid));
+                        } else if ("required".equals(type) && !installedProjects.containsKey(pid)) {
+                            missing.put(pid, owner);
+                        }
+                    }
+                }
+
+                // 3) get readable names for the missing mods
+                Map<String, String> titles = new HashMap<>();
+                if (!missing.isEmpty()) {
+                    JSONArray ids = new JSONArray(missing.keySet());
+                    String url = API + "/projects?ids=" + URLEncoder.encode(ids.toString(), "UTF-8");
+                    JSONArray projects = new JSONArray(httpGet(url));
+                    for (int i = 0; i < projects.length(); i++) {
+                        JSONObject p = projects.getJSONObject(i);
+                        titles.put(p.optString("id"), p.optString("title", p.optString("id")));
+                    }
+                }
+
+                final List<String> conflictList = new ArrayList<>(conflicts);
+                final Map<String, String> missingList = missing;
+                final Map<String, String> titleMap = titles;
+                final int unknown = unknownCount;
+                ui(() -> showCompatibilitySheet(conflictList, missingList, titleMap, unknown,
+                        version, loader));
+            } catch (Exception e) {
+                final String msg = "Hata: " + e.getMessage();
+                ui(() -> setStatus(msg));
+            } finally {
+                mBusy = false;
+                ui(() -> setWorking(false));
+            }
+        }).start();
+    }
+
+    private void showCompatibilitySheet(final List<String> conflicts, final Map<String, String> missing,
+                                        final Map<String, String> titles, final int unknownCount,
+                                        final String version, final String loader) {
+        LinearLayout sheet = newSheet("Uyumluluk kontrol\u00fc");
+        ScrollView scroll = new ScrollView(requireContext());
+        LinearLayout list = new LinearLayout(requireContext());
+        list.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(list, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        sheet.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        final LinearLayout.LayoutParams cardParams = lp(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 8);
+
+        if (conflicts.isEmpty() && missing.isEmpty()) {
+            setStatus("Kontrol bitti: sorun bulunmad\u0131.");
+            list.addView(infoCard("\u2713 Sorun bulunmad\u0131. Kurulu modlar birbiriyle uyumlu g\u00f6r\u00fcn\u00fcyor."),
+                    cardParams);
+        } else {
+            setStatus("Kontrol bitti: " + conflicts.size() + " \u00e7ak\u0131\u015fma, "
+                    + missing.size() + " eksik ba\u011f\u0131ml\u0131l\u0131k.");
+        }
+
+        for (String c : conflicts) {
+            list.addView(infoCard("\u2717 \u00c7ak\u0131\u015fma: " + c), cardParams);
+        }
+
+        for (Map.Entry<String, String> e : missing.entrySet()) {
+            final String pid = e.getKey();
+            final String asker = e.getValue();
+            final String shownTitle = titles.containsKey(pid) ? titles.get(pid) : pid;
+            list.addView(row(shownTitle, "Eksik ba\u011f\u0131ml\u0131l\u0131k, istendi\u011fi mod: " + asker,
+                    "EKLE", COLOR_GREEN, COLOR_GREEN_DARK_TEXT, () -> {
+                        addLatestToQueue(pid, shownTitle, version, loader);
+                        closeSheet();
+                    }), cardParams);
+        }
+
+        if (unknownCount > 0) {
+            list.addView(infoCard(unknownCount + " mod Modrinth'te bulunamad\u0131, o y\u00fczden kontrol edilemedi."),
+                    cardParams);
+        }
+
+        sheet.addView(sheetButton("KAPAT", COLOR_CHIP, "#FFFFFF", this::closeSheet),
+                lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(44), 8));
+        openSheet(sheet);
+    }
+
+    /** Queues the newest compatible version of a project that is missing. */
+    private void addLatestToQueue(final String projectId, final String title,
+                                  final String version, final String loader) {
+        setStatus(title + " i\u00e7in en yeni s\u00fcr\u00fcm al\u0131n\u0131yor...");
+        new Thread(() -> {
+            try {
+                JSONArray versions = fetchVersions(projectId, version, loader);
+                if (versions.length() == 0) {
+                    ui(() -> setStatus(title + " i\u00e7in bu s\u00fcr\u00fcm yok."));
+                    return;
+                }
+                final JSONObject newest = versions.getJSONObject(0);
+                final String number = newest.optString("version_number", "");
+                ui(() -> enqueue(new QueueItem(projectId, title + " " + number,
+                        newest.toString(), version, loader)));
+            } catch (Exception e) {
+                final String msg = "Hata: " + e.getMessage();
+                ui(() -> setStatus(msg));
             }
         }).start();
     }
