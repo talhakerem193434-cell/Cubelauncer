@@ -59,7 +59,7 @@ import java.util.Set;
 public class ModBrowserFragment extends Fragment {
     public static final String TAG = "ModBrowserFragment";
 
-    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.9";
+    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.10";
     private static final String API = "https://api.modrinth.com/v2";
     private static final String CDN_PREFIX = "https://cdn.modrinth.com/";
     private static final String[] LOADERS = {"fabric", "forge", "neoforge", "quilt"};
@@ -1234,6 +1234,9 @@ public class ModBrowserFragment extends Fragment {
                 if (instance == null) throw new Exception("Se\u00e7ili profil yok");
                 File modsDir = new File(instance.getGameDirectory(), "mods");
                 File[] jars = modsDir.listFiles((dir, name) -> name.endsWith(".jar"));
+                File backupDir = new File(instance.getGameDirectory(), "mod_backups/"
+                        + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
+                        .format(new java.util.Date()));
                 if (jars == null || jars.length == 0) {
                     throw new Exception("mods klas\u00f6r\u00fcnde .jar dosyas\u0131 yok");
                 }
@@ -1301,6 +1304,9 @@ public class ModBrowserFragment extends Fragment {
                             throw new Exception("Ge\u00e7ersiz dosya ad\u0131");
                         }
 
+                        if (!dest.equals(oldFile)) {
+                            backupFile(oldFile, backupDir);
+                        }
                         final String shownName = oldFile.getName();
                         ui(() -> setStatus("G\u00fcncelleniyor: " + shownName));
                         if (!dest.exists() || dest.equals(oldFile)) {
@@ -1331,6 +1337,9 @@ public class ModBrowserFragment extends Fragment {
                         + upToDate + " zaten g\u00fcncel, "
                         + unknown + " Modrinth'te bulunamad\u0131 (elle eklenmi\u015f olabilir), "
                         + failed + " hata.";
+                if (updated > 0) {
+                    summary += " Eski dosyalar yedeğe alındı: mod_backups/" + backupDir.getName() + ".";
+                }
                 if (newDeps > 0) {
                     summary += " " + newDeps + " yeni ba\u011f\u0131ml\u0131l\u0131k indirildi.";
                 }
@@ -1344,6 +1353,23 @@ public class ModBrowserFragment extends Fragment {
                 ui(() -> setWorking(false));
             }
         }).start();
+    }
+
+    /** Copies a file into the backup folder and verifies the copy before anything is deleted. */
+    private static void backupFile(File source, File backupDir) throws Exception {
+        if (!backupDir.isDirectory() && !backupDir.mkdirs()) {
+            throw new Exception("Yedek klasörü oluşturulamadı");
+        }
+        File target = new File(backupDir, source.getName());
+        try (InputStream in = new java.io.FileInputStream(source);
+             OutputStream out = new FileOutputStream(target)) {
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+        }
+        if (target.length() != source.length()) {
+            throw new Exception("Yedek tam kopyalanamadı");
+        }
     }
 
     private static String sha1(File f) throws Exception {
