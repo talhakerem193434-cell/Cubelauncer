@@ -2,7 +2,10 @@ package git.artdeell.mojo.fragments;
 
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.Intent;
 import android.database.Cursor;
 import android.graphics.Color;
 import android.net.Uri;
@@ -68,7 +71,7 @@ import java.util.Set;
 public class ModBrowserFragment extends Fragment {
     public static final String TAG = "ModBrowserFragment";
 
-    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.17";
+    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.18";
     private static final String API = "https://api.modrinth.com/v2";
     private static final String CDN_PREFIX = "https://cdn.modrinth.com/";
     private static final String CF_API = "https://api.curseforge.com/v1";
@@ -331,7 +334,7 @@ public class ModBrowserFragment extends Fragment {
         LinearLayout packRow = new LinearLayout(requireContext());
         packRow.setOrientation(LinearLayout.HORIZONTAL);
         Button packImport = styledActionButton("PAKETTEN MOD AKTAR");
-        packImport.setOnClickListener(v -> mPickModSet.launch(new String[]{"*/*"}));
+        packImport.setOnClickListener(v -> importFromClipboardOrFile());
         LinearLayout.LayoutParams packImportParams = new LinearLayout.LayoutParams(0, dp(44), 1f);
         packImportParams.rightMargin = dp(4);
         packRow.addView(packImport, packImportParams);
@@ -917,6 +920,7 @@ public class ModBrowserFragment extends Fragment {
             ui(() -> setWorking(false));
             updateQueueButton();
             runAutoCheck();
+            autoSaveModSet();
         }
     }
 
@@ -1342,6 +1346,7 @@ public class ModBrowserFragment extends Fragment {
         if (file.renameTo(target)) {
             setStatus((enabled ? "Kapat\u0131ld\u0131: " : "A\u00e7\u0131ld\u0131: ") + base);
             runAutoCheck();
+            autoSaveModSet();
             showInstalled();
         } else {
             setStatus("De\u011fi\u015ftirilemedi: " + file.getName());
@@ -1357,6 +1362,7 @@ public class ModBrowserFragment extends Fragment {
                     if (file.delete()) {
                         mResults.removeView(row);
                         runAutoCheck();
+                        autoSaveModSet();
                         setStatus(file.getName() + " silindi.");
                     } else {
                         setStatus("Silinemedi: " + file.getName());
@@ -1430,6 +1436,7 @@ public class ModBrowserFragment extends Fragment {
                 }
                 ui(() -> setStatus("\u0130\u00e7e aktar\u0131ld\u0131: " + name));
                 runAutoCheck();
+                autoSaveModSet();
             } catch (Exception e) {
                 final String msg = "Hata: " + e.getMessage();
                 ui(() -> setStatus(msg));
@@ -1829,7 +1836,82 @@ public class ModBrowserFragment extends Fragment {
 
     // ---------- mod sets (shareable mod lists) ----------
 
-    /** Saves the enabled mods of the selected profile as a small JSON file in modsets/. */
+    /** Builds the mod set (enabled jars identified on Modrinth) for the selected profile. */
+    private static JSONObject buildModSetPack(Instance instance, String version, String loader,
+                                              int[] skippedOut) throws Exception {
+        File modsDir = new File(instance.getGameDirectory(), "mods");
+        File[] jars = modsDir.listFiles((dir, fname) -> fname.endsWith(".jar"));
+        JSONArray mods = new JSONArray();
+        int skipped = 0;
+        if (jars != null && jars.length > 0) {
+            Map<String, File> byHash = new HashMap<>();
+            JSONArray hashArray = new JSONArray();
+            for (File jar : jars) {
+                String h = sha1(jar);
+                byHash.put(h, jar);
+                hashArray.put(h);
+            }
+            JSONObject body = new JSONObject();
+            body.put("hashes", hashArray);
+            body.put("algorithm", "sha1");
+            JSONObject found = new JSONObject(httpPost(API + "/version_files", body.toString()));
+            for (Map.Entry<String, File> entry : byHash.entrySet()) {
+                JSONObject v = found.optJSONObject(entry.getKey());
+                if (v == null) {
+                    skipped++;
+                    continue;
+                }
+                JSONObject item = new JSONObject();
+                item.put("project_id", v.optString("project_id"));
+                item.put("version_id", v.optString("id"));
+                item.put("file", entry.getValue().getName());
+                mods.put(item);
+            }
+        }
+        JSONObject pack = new JSONObject();
+        pack.put("format", "cubelaunch-modset");
+        pack.put("format_version", 1);
+        pack.put("minecraft", version);
+        pack.put("loader", loader);
+        pack.put("mods", mods);
+        if (skippedOut != null && skippedOut.length > 0) skippedOut[0] = skipped;
+        return pack;
+    }
+
+    /** Writes the mod set to modsets/modset-<version>-<loader>.json inside the game folder. */
+    private static File writeModSetFile(Instance instance, JSONObject pack, String version, String loader)
+            throws Exception {
+        File outDir = new File(instance.getGameDirectory(), "modsets");
+        if (!outDir.isDirectory() && !outDir.mkdirs()) {
+            throw new Exception("modsets klas\u00f6r\u00fc olu\u015fturulamad\u0131");
+        }
+        File out = new File(outDir, "modset-" + version + "-" + loader + ".json");
+        try (OutputStream os = new FileOutputStream(out)) {
+            os.write(pack.toString(2).getBytes("UTF-8"));
+        }
+        return out;
+    }
+
+    /** Silent: keeps modsets/ up to date after every change to the mods. No buttons, no messages. */
+    private void autoSaveModSet() {
+        ui(() -> {
+            final String version = cleanVersion(mVersion.getText().toString().trim());
+            final String loader = LOADERS[mLoaderIndex];
+            if (version.isEmpty()) return;
+            new Thread(() -> {
+                try {
+                    Instance instance = Instances.loadSelectedInstance();
+                    if (instance == null) return;
+                    JSONObject pack = buildModSetPack(instance, version, loader, null);
+                    writeModSetFile(instance, pack, version, loader);
+                } catch (Exception ignored) {
+                    // automatic save is best effort
+                }
+            }).start();
+        });
+    }
+
+    /** PAKETLE: saves the mod set, copies it to the clipboard and opens the share menu. */
     private void exportModSet() {
         if (mBusy) {
             setStatus("Bir i\u015flem s\u00fcr\u00fcyor, l\u00fctfen bekle.");
@@ -1843,66 +1925,30 @@ public class ModBrowserFragment extends Fragment {
         }
         mBusy = true;
         setWorking(true);
-        setStatus("Mod seti haz\u0131rlan\u0131yor...");
+        setStatus("Paket haz\u0131rlan\u0131yor...");
         new Thread(() -> {
             try {
                 Instance instance = Instances.loadSelectedInstance();
                 if (instance == null) throw new Exception("Se\u00e7ili profil yok");
-                File modsDir = new File(instance.getGameDirectory(), "mods");
-                File[] jars = modsDir.listFiles((dir, fname) -> fname.endsWith(".jar"));
-                if (jars == null || jars.length == 0) {
-                    throw new Exception("mods klas\u00f6r\u00fcnde .jar yok");
-                }
-
-                Map<String, File> byHash = new HashMap<>();
-                JSONArray hashArray = new JSONArray();
-                for (File jar : jars) {
-                    String h = sha1(jar);
-                    byHash.put(h, jar);
-                    hashArray.put(h);
-                }
-                JSONObject body = new JSONObject();
-                body.put("hashes", hashArray);
-                body.put("algorithm", "sha1");
-                JSONObject found = new JSONObject(httpPost(API + "/version_files", body.toString()));
-
-                JSONArray mods = new JSONArray();
-                int skipped = 0;
-                for (Map.Entry<String, File> entry : byHash.entrySet()) {
-                    JSONObject v = found.optJSONObject(entry.getKey());
-                    if (v == null) {
-                        skipped++;
-                        continue;
-                    }
-                    JSONObject item = new JSONObject();
-                    item.put("project_id", v.optString("project_id"));
-                    item.put("version_id", v.optString("id"));
-                    item.put("file", entry.getValue().getName());
-                    mods.put(item);
-                }
-
-                JSONObject pack = new JSONObject();
-                pack.put("format", "cubelaunch-modset");
-                pack.put("format_version", 1);
-                pack.put("minecraft", version);
-                pack.put("loader", loader);
-                pack.put("mods", mods);
-
-                File outDir = new File(instance.getGameDirectory(), "modsets");
-                if (!outDir.isDirectory() && !outDir.mkdirs()) {
-                    throw new Exception("modsets klas\u00f6r\u00fc olu\u015fturulamad\u0131");
-                }
-                final String safeName = "modset-" + version + "-" + loader + ".json";
-                File out = new File(outDir, safeName);
-                try (OutputStream os = new FileOutputStream(out)) {
-                    os.write(pack.toString(2).getBytes("UTF-8"));
-                }
-
-                final int count = mods.length();
-                final int skip = skipped;
-                ui(() -> setStatus("Paket kaydedildi: " + count + " mod. "
-                        + (skip > 0 ? skip + " mod Modrinth'te olmad\u0131\u011f\u0131 i\u00e7in al\u0131nmad\u0131. " : "")
-                        + "Dosya: modsets/" + safeName));
+                int[] skipped = new int[1];
+                JSONObject pack = buildModSetPack(instance, version, loader, skipped);
+                writeModSetFile(instance, pack, version, loader);
+                final String json = pack.toString(2);
+                final int count = pack.getJSONArray("mods").length();
+                final int skip = skipped[0];
+                ui(() -> {
+                    ClipboardManager cm = (ClipboardManager) requireContext()
+                            .getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("CubeLaunch mod seti", json));
+                    Intent share = new Intent(Intent.ACTION_SEND);
+                    share.setType("text/plain");
+                    share.putExtra(Intent.EXTRA_SUBJECT, "CubeLaunch mod seti");
+                    share.putExtra(Intent.EXTRA_TEXT, json);
+                    startActivity(Intent.createChooser(share, "Paketi payla\u015f"));
+                    setStatus("Paket haz\u0131r: " + count + " mod. "
+                            + (skip > 0 ? skip + " mod Modrinth'te olmad\u0131\u011f\u0131 i\u00e7in al\u0131nmad\u0131. " : "")
+                            + "Panoya kopyaland\u0131.");
+                });
             } catch (Exception e) {
                 final String msg = "Hata: " + e.getMessage();
                 ui(() -> setStatus(msg));
@@ -1913,15 +1959,26 @@ public class ModBrowserFragment extends Fragment {
         }).start();
     }
 
-    /** Reads a mod set file and queues every mod in it, using the exact versions listed. */
-    private void importModSet(final Uri uri) {
-        if (mBusy) {
-            setStatus("Bir i\u015flem s\u00fcr\u00fcyor, l\u00fctfen bekle.");
-            return;
+    /** PAKETTEN MOD AKTAR: uses a mod set on the clipboard if there is one, otherwise asks for a file. */
+    private void importFromClipboardOrFile() {
+        String clip = clipboardText();
+        if (clip.contains("cubelaunch-modset")) {
+            queueModSet(clip);
+        } else {
+            mPickModSet.launch(new String[]{"*/*"});
         }
+    }
+
+    private String clipboardText() {
+        ClipboardManager cm = (ClipboardManager) requireContext().getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm == null || !cm.hasPrimaryClip() || cm.getPrimaryClip() == null) return "";
+        CharSequence text = cm.getPrimaryClip().getItemAt(0).coerceToText(requireContext());
+        return text == null ? "" : text.toString();
+    }
+
+    /** Reads a mod set file and then queues it. */
+    private void importModSet(final Uri uri) {
         final Context ctx = requireContext();
-        mBusy = true;
-        setWorking(true);
         setStatus("Mod seti okunuyor...");
         new Thread(() -> {
             try {
@@ -1934,6 +1991,26 @@ public class ModBrowserFragment extends Fragment {
                     while ((n = in.read(buf)) > 0) bytes.write(buf, 0, n);
                     text = bytes.toString("UTF-8");
                 }
+                final String content = text;
+                ui(() -> queueModSet(content));
+            } catch (Exception e) {
+                final String msg = "Hata: " + e.getMessage();
+                ui(() -> setStatus(msg));
+            }
+        }).start();
+    }
+
+    /** Queues every mod of a mod set, using the exact versions listed in it. */
+    private void queueModSet(final String text) {
+        if (mBusy) {
+            setStatus("Bir i\u015flem s\u00fcr\u00fcyor, l\u00fctfen bekle.");
+            return;
+        }
+        mBusy = true;
+        setWorking(true);
+        setStatus("Mod seti kuyru\u011fa ekleniyor...");
+        new Thread(() -> {
+            try {
                 JSONObject pack = new JSONObject(text);
                 if (!"cubelaunch-modset".equals(pack.optString("format"))) {
                     throw new Exception("Bu bir CubeLaunch mod seti de\u011fil");
@@ -1963,243 +2040,18 @@ public class ModBrowserFragment extends Fragment {
                     }
                 }
                 final int total = queued;
-                ui(() -> setStatus(total + " mod kuyru\u011fa eklendi (" + mc + ", " + loader + ")."));
-            } catch (Exception e) {
-                final String msg = "Hata: " + e.getMessage();
-                ui(() -> setStatus(msg));
-            } finally {
-                mBusy = false;
-                ui(() -> setWorking(false));
-            }
-        }).start();
-    }
-
-    // ---------- CurseForge ----------
-
-    private String curseForgeKey() {
-        return requireContext().getSharedPreferences("cubelaunch", Context.MODE_PRIVATE)
-                .getString("cf_key", "").trim();
-    }
-
-    private void styleSourceChips() {
-        boolean modrinth = "modrinth".equals(mSource);
-        mSrcModrinth.setBackground(rounded(modrinth ? COLOR_GREEN : COLOR_CHIP, 20));
-        mSrcModrinth.setTextColor(Color.parseColor(modrinth ? COLOR_GREEN_DARK_TEXT : "#FFFFFF"));
-        mSrcCurse.setBackground(rounded(modrinth ? COLOR_CHIP : COLOR_GREEN, 20));
-        mSrcCurse.setTextColor(Color.parseColor(modrinth ? "#FFFFFF" : COLOR_GREEN_DARK_TEXT));
-    }
-
-    private static boolean isAllowedDownload(String url) {
-        return url.startsWith(CDN_PREFIX)
-                || url.startsWith("https://edge.forgecdn.net/")
-                || url.startsWith("https://mediafilez.forgecdn.net/")
-                || url.startsWith("https://media.forgecdn.net/");
-    }
-
-    /** CurseForge modLoaderType ids: Forge 1, Fabric 4, Quilt 5, NeoForge 6. */
-    private static int cfLoaderId(String loader) {
-        switch (loader) {
-            case "forge": return 1;
-            case "fabric": return 4;
-            case "quilt": return 5;
-            case "neoforge": return 6;
-            default: return 0;
-        }
-    }
-
-    private void openKeySheet() {
-        LinearLayout sheet = newSheet("CurseForge API anahtar\u0131");
-        sheet.addView(infoCard("console.curseforge.com adresinden kendi \u00fccretsiz anahtar\u0131n\u0131 al. "
-                + "Anahtar yaln\u0131zca bu telefonda saklan\u0131r, GitHub'a yaz\u0131lmaz."),
-                lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 8));
-        final EditText input = new EditText(requireContext());
-        input.setHint("API anahtar\u0131");
-        input.setTextColor(Color.WHITE);
-        input.setHintTextColor(Color.parseColor(COLOR_MUTED));
-        input.setSingleLine(true);
-        input.setBackground(rounded(COLOR_CARD, 24));
-        input.setPadding(dp(16), 0, dp(16), 0);
-        input.setText(curseForgeKey());
-        sheet.addView(input, lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(48), 8));
-        sheet.addView(sheetButton("KAYDET", COLOR_GREEN, COLOR_GREEN_DARK_TEXT, () -> {
-            requireContext().getSharedPreferences("cubelaunch", Context.MODE_PRIVATE).edit()
-                    .putString("cf_key", input.getText().toString().trim()).apply();
-            setStatus("CurseForge anahtar\u0131 kaydedildi.");
-            closeSheet();
-        }), lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(44), 8));
-        sheet.addView(sheetButton("KAPAT", COLOR_CHIP, "#FFFFFF", this::closeSheet),
-                lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(44), 8));
-        openSheet(sheet);
-    }
-
-    private static String httpGetCf(String url, String key) throws Exception {
-        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
-        try {
-            c.setRequestProperty("User-Agent", USER_AGENT);
-            c.setRequestProperty("x-api-key", key);
-            c.setRequestProperty("Accept", "application/json");
-            c.setConnectTimeout(15000);
-            c.setReadTimeout(30000);
-            int code = c.getResponseCode();
-            if (code == 401 || code == 403) throw new Exception("CurseForge anahtar\u0131 reddedildi (" + code + ")");
-            if (code != 200) throw new Exception("CurseForge hatas\u0131: " + code);
-            try (InputStream in = c.getInputStream()) {
-                ByteArrayOutputStream out = new ByteArrayOutputStream();
-                byte[] buf = new byte[8192];
-                int n;
-                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-                return out.toString("UTF-8");
-            }
-        } finally {
-            c.disconnect();
-        }
-    }
-
-    /** Converts a CurseForge file into the same shape as a Modrinth version, so the rest of the code works unchanged. */
-    private static JSONObject cfFileToVersion(JSONObject f, String modId, String downloadUrl) throws Exception {
-        JSONObject v = new JSONObject();
-        v.put("id", String.valueOf(f.optLong("id")));
-        v.put("project_id", modId);
-        v.put("version_number", f.optString("displayName", f.optString("fileName")));
-        int releaseType = f.optInt("releaseType", 1);
-        v.put("version_type", releaseType == 2 ? "beta" : (releaseType == 3 ? "alpha" : "release"));
-        v.put("date_published", f.optString("fileDate"));
-        v.put("source", "curseforge");
-
-        JSONObject file = new JSONObject();
-        file.put("url", downloadUrl);
-        file.put("filename", f.optString("fileName"));
-        file.put("primary", true);
-        file.put("hashes", new JSONObject());
-        JSONArray files = new JSONArray();
-        files.put(file);
-        v.put("files", files);
-
-        JSONArray deps = new JSONArray();
-        JSONArray cfDeps = f.optJSONArray("dependencies");
-        if (cfDeps != null) {
-            for (int i = 0; i < cfDeps.length(); i++) {
-                JSONObject d = cfDeps.getJSONObject(i);
-                if (d.optInt("relationType") != 3) continue; // 3 = required
-                JSONObject md = new JSONObject();
-                md.put("project_id", String.valueOf(d.optLong("modId")));
-                md.put("dependency_type", "required");
-                deps.put(md);
-            }
-        }
-        v.put("dependencies", deps);
-        return v;
-    }
-
-    /** Files of one CurseForge mod for a Minecraft version and loader, newest first. Files without a download link are skipped. */
-    private static JSONArray fetchCfVersions(String modId, String version, String loader, String key)
-            throws Exception {
-        StringBuilder url = new StringBuilder(CF_API + "/mods/" + URLEncoder.encode(modId, "UTF-8")
-                + "/files?pageSize=50&gameVersion=" + URLEncoder.encode(version, "UTF-8"));
-        int loaderId = cfLoaderId(loader);
-        if (loaderId > 0) url.append("&modLoaderType=").append(loaderId);
-        JSONArray files = new JSONObject(httpGetCf(url.toString(), key)).getJSONArray("data");
-
-        List<JSONObject> converted = new ArrayList<>();
-        for (int i = 0; i < files.length(); i++) {
-            JSONObject f = files.getJSONObject(i);
-            if (f.isNull("downloadUrl")) continue; // author turned off third-party downloads
-            String dl = f.optString("downloadUrl", "");
-            if (dl.isEmpty()) continue;
-            converted.add(cfFileToVersion(f, modId, dl));
-        }
-        Collections.sort(converted, (a, b) ->
-                b.optString("date_published").compareTo(a.optString("date_published")));
-        JSONArray out = new JSONArray();
-        for (JSONObject v : converted) out.put(v);
-        return out;
-    }
-
-    private void startCurseForgeSearch(final String query, final String version, final String loader) {
-        final String key = curseForgeKey();
-        if (key.isEmpty()) {
-            setStatus("\u00d6nce CurseForge anahtar\u0131n\u0131 gir.");
-            openKeySheet();
-            return;
-        }
-        mCfKeyCache = key;
-        mBusy = true;
-        setWorking(true);
-        setStatus("CurseForge'ta aran\u0131yor...");
-        new Thread(() -> {
-            try {
-                StringBuilder url = new StringBuilder(CF_API
-                        + "/mods/search?gameId=432&classId=6&pageSize=20&sortOrder=desc&searchFilter="
-                        + URLEncoder.encode(query, "UTF-8"));
-                if (!version.isEmpty()) url.append("&gameVersion=").append(URLEncoder.encode(version, "UTF-8"));
-                int loaderId = cfLoaderId(loader);
-                if (loaderId > 0) url.append("&modLoaderType=").append(loaderId);
-
-                JSONArray data = new JSONObject(httpGetCf(url.toString(), key)).getJSONArray("data");
-                JSONArray hits = new JSONArray();
-                for (int i = 0; i < data.length(); i++) {
-                    JSONObject m = data.getJSONObject(i);
-                    JSONObject h = new JSONObject();
-                    h.put("project_id", String.valueOf(m.optLong("id")));
-                    h.put("title", m.optString("name"));
-                    JSONArray authors = m.optJSONArray("authors");
-                    h.put("author", authors != null && authors.length() > 0
-                            ? authors.getJSONObject(0).optString("name") : "");
-                    h.put("description", m.optString("summary"));
-                    h.put("downloads", m.optLong("downloadCount"));
-                    JSONObject logo = m.optJSONObject("logo");
-                    h.put("icon_url", logo != null ? logo.optString("url") : "");
-                    hits.put(h);
-                }
-                ui(() -> showResults(hits, version, loader));
-            } catch (Exception e) {
-                final String msg = "Hata: " + e.getMessage();
-                ui(() -> setStatus(msg));
-            } finally {
-                mBusy = false;
-                ui(() -> setWorking(false));
-            }
-        }).start();
-    }
-
-    private void installCurseForge(final String modId, final String name,
-                                   final String version, final String loader) {
-        final String key = curseForgeKey();
-        if (key.isEmpty()) {
-            setStatus("\u00d6nce CurseForge anahtar\u0131n\u0131 gir.");
-            openKeySheet();
-            return;
-        }
-        if (version.isEmpty()) {
-            setStatus("\u00d6nce Minecraft s\u00fcr\u00fcm\u00fcn\u00fc yaz (\u00f6rn. 1.20.1).");
-            return;
-        }
-        mCfKeyCache = key;
-        setStatus(name + " i\u00e7in s\u00fcr\u00fcmler al\u0131n\u0131yor...");
-        new Thread(() -> {
-            try {
-                final JSONArray versions = fetchCfVersions(modId, version, loader, key);
-                final Set<String> installedNames = installedFileNames();
                 ui(() -> {
-                    if (versions.length() == 0) {
-                        setStatus("Bu s\u00fcr\u00fcm ve y\u00fckleyici i\u00e7in CurseForge'ta dosya yok.");
-                    } else {
-                        showVersionPicker(modId, name, versions, version, loader, installedNames, false);
-                    }
+                    mVersion.setText(mc);
+                    setStatus(total + " mod kuyru\u011fa eklendi (" + mc + ", " + loader + ").");
                 });
             } catch (Exception e) {
                 final String msg = "Hata: " + e.getMessage();
                 ui(() -> setStatus(msg));
+            } finally {
+                mBusy = false;
+                ui(() -> setWorking(false));
             }
         }).start();
-    }
-
-    private int installCfProject(String modId, String version, String loader, File modsDir,
-                                 Set<String> done, int depth) throws Exception {
-        if (depth > 8 || done.contains(modId)) return 0;
-        JSONArray versions = fetchCfVersions(modId, version, loader, mCfKeyCache);
-        if (versions.length() == 0) return 0;
-        return installVersion(modId, versions.getJSONObject(0), version, loader, modsDir, done, depth);
     }
 
     // ---------- update ----------
@@ -2336,6 +2188,7 @@ public class ModBrowserFragment extends Fragment {
                 final String finalSummary = summary;
                 ui(() -> setStatus(finalSummary));
                 runAutoCheck();
+                autoSaveModSet();
             } catch (Exception e) {
                 final String msg = "Hata: " + e.getMessage();
                 ui(() -> setStatus(msg));
