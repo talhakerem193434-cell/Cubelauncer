@@ -68,9 +68,10 @@ import java.util.Set;
 public class ModBrowserFragment extends Fragment {
     public static final String TAG = "ModBrowserFragment";
 
-    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.16";
+    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.17";
     private static final String API = "https://api.modrinth.com/v2";
     private static final String CDN_PREFIX = "https://cdn.modrinth.com/";
+    private static final String CF_API = "https://api.curseforge.com/v1";
     private static final String[] LOADERS = {"fabric", "forge", "neoforge", "quilt"};
     private static final String[] LOADER_LABELS = {"Fabric", "Forge", "NeoForge", "Quilt"};
 
@@ -92,6 +93,9 @@ public class ModBrowserFragment extends Fragment {
     private final List<String> mFinished = new ArrayList<>();
     private Button mQueueButton;
     private FrameLayout mOverlay;
+    private String mSource = "modrinth";
+    private TextView mSrcModrinth, mSrcCurse;
+    private volatile String mCfKeyCache = "";
     private TextView mIssueBanner;
     private LinearLayout mWeeklyHolder;
     private List<String> mLastConflicts = new ArrayList<>();
@@ -270,6 +274,28 @@ public class ModBrowserFragment extends Fragment {
         chipScroll.addView(chipRow);
         styleChips();
         root.addView(chipScroll, lp(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 8));
+
+        LinearLayout sourceRow = new LinearLayout(requireContext());
+        sourceRow.setOrientation(LinearLayout.HORIZONTAL);
+        mSrcModrinth = chip("Modrinth", true);
+        mSrcModrinth.setOnClickListener(v -> {
+            mSource = "modrinth";
+            styleSourceChips();
+        });
+        mSrcCurse = chip("CurseForge", false);
+        mSrcCurse.setOnClickListener(v -> {
+            mSource = "curseforge";
+            styleSourceChips();
+            if (curseForgeKey().isEmpty()) openKeySheet();
+        });
+        LinearLayout.LayoutParams srcParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        srcParams.rightMargin = dp(8);
+        sourceRow.addView(mSrcModrinth, srcParams);
+        sourceRow.addView(mSrcCurse, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(sourceRow, lp(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 8));
 
         // Action row: one-tap update + installed mods
@@ -481,6 +507,10 @@ public class ModBrowserFragment extends Fragment {
         final String query = mQuery.getText().toString().trim();
         final String version = cleanVersion(mVersion.getText().toString().trim());
         final String loader = LOADERS[mLoaderIndex];
+        if ("curseforge".equals(mSource)) {
+            startCurseForgeSearch(query, version, loader);
+            return;
+        }
         mBusy = true;
         setWorking(true);
         setStatus("Aran\u0131yor...");
@@ -596,7 +626,7 @@ public class ModBrowserFragment extends Fragment {
     }
 
     private void loadIcon(final ImageView view, final String url) {
-        if (url == null || url.isEmpty() || !url.startsWith(CDN_PREFIX)) return;
+        if (url == null || url.isEmpty() || !isAllowedDownload(url)) return;
         Bitmap cached = mIconCache.get(url);
         if (cached != null) {
             view.setImageBitmap(cached);
@@ -629,6 +659,10 @@ public class ModBrowserFragment extends Fragment {
 
     private void install(final String projectId, final String name,
                          final String version, final String loader) {
+        if ("curseforge".equals(mSource)) {
+            installCurseForge(projectId, name, version, loader);
+            return;
+        }
         if (version.isEmpty()) {
             setStatus("\u00d6nce Minecraft s\u00fcr\u00fcm\u00fcn\u00fc yaz (\u00f6rn. 1.20.1).");
             return;
@@ -1159,7 +1193,7 @@ public class ModBrowserFragment extends Fragment {
 
         final String fileName = file.getString("filename").replace("/", "_").replace("\\", "_");
         String fileUrl = file.getString("url");
-        if (!fileUrl.startsWith(CDN_PREFIX)) throw new Exception("Beklenmeyen indirme adresi");
+        if (!isAllowedDownload(fileUrl)) throw new Exception("Beklenmeyen indirme adresi");
 
         File dest = new File(modsDir, fileName);
         if (!dest.getCanonicalPath().startsWith(modsDir.getCanonicalPath())) {
@@ -1178,8 +1212,13 @@ public class ModBrowserFragment extends Fragment {
             for (int i = 0; i < deps.length(); i++) {
                 JSONObject d = deps.getJSONObject(i);
                 if ("required".equals(d.optString("dependency_type")) && !d.isNull("project_id")) {
-                    count += installProject(d.getString("project_id"), version, loader,
-                            modsDir, done, depth + 1);
+                    if ("curseforge".equals(chosen.optString("source"))) {
+                        count += installCfProject(d.getString("project_id"), version, loader,
+                                modsDir, done, depth + 1);
+                    } else {
+                        count += installProject(d.getString("project_id"), version, loader,
+                                modsDir, done, depth + 1);
+                    }
                 }
             }
         }
@@ -1933,6 +1972,234 @@ public class ModBrowserFragment extends Fragment {
                 ui(() -> setWorking(false));
             }
         }).start();
+    }
+
+    // ---------- CurseForge ----------
+
+    private String curseForgeKey() {
+        return requireContext().getSharedPreferences("cubelaunch", Context.MODE_PRIVATE)
+                .getString("cf_key", "").trim();
+    }
+
+    private void styleSourceChips() {
+        boolean modrinth = "modrinth".equals(mSource);
+        mSrcModrinth.setBackground(rounded(modrinth ? COLOR_GREEN : COLOR_CHIP, 20));
+        mSrcModrinth.setTextColor(Color.parseColor(modrinth ? COLOR_GREEN_DARK_TEXT : "#FFFFFF"));
+        mSrcCurse.setBackground(rounded(modrinth ? COLOR_CHIP : COLOR_GREEN, 20));
+        mSrcCurse.setTextColor(Color.parseColor(modrinth ? "#FFFFFF" : COLOR_GREEN_DARK_TEXT));
+    }
+
+    private static boolean isAllowedDownload(String url) {
+        return url.startsWith(CDN_PREFIX)
+                || url.startsWith("https://edge.forgecdn.net/")
+                || url.startsWith("https://mediafilez.forgecdn.net/")
+                || url.startsWith("https://media.forgecdn.net/");
+    }
+
+    /** CurseForge modLoaderType ids: Forge 1, Fabric 4, Quilt 5, NeoForge 6. */
+    private static int cfLoaderId(String loader) {
+        switch (loader) {
+            case "forge": return 1;
+            case "fabric": return 4;
+            case "quilt": return 5;
+            case "neoforge": return 6;
+            default: return 0;
+        }
+    }
+
+    private void openKeySheet() {
+        LinearLayout sheet = newSheet("CurseForge API anahtar\u0131");
+        sheet.addView(infoCard("console.curseforge.com adresinden kendi \u00fccretsiz anahtar\u0131n\u0131 al. "
+                + "Anahtar yaln\u0131zca bu telefonda saklan\u0131r, GitHub'a yaz\u0131lmaz."),
+                lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 8));
+        final EditText input = new EditText(requireContext());
+        input.setHint("API anahtar\u0131");
+        input.setTextColor(Color.WHITE);
+        input.setHintTextColor(Color.parseColor(COLOR_MUTED));
+        input.setSingleLine(true);
+        input.setBackground(rounded(COLOR_CARD, 24));
+        input.setPadding(dp(16), 0, dp(16), 0);
+        input.setText(curseForgeKey());
+        sheet.addView(input, lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(48), 8));
+        sheet.addView(sheetButton("KAYDET", COLOR_GREEN, COLOR_GREEN_DARK_TEXT, () -> {
+            requireContext().getSharedPreferences("cubelaunch", Context.MODE_PRIVATE).edit()
+                    .putString("cf_key", input.getText().toString().trim()).apply();
+            setStatus("CurseForge anahtar\u0131 kaydedildi.");
+            closeSheet();
+        }), lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(44), 8));
+        sheet.addView(sheetButton("KAPAT", COLOR_CHIP, "#FFFFFF", this::closeSheet),
+                lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(44), 8));
+        openSheet(sheet);
+    }
+
+    private static String httpGetCf(String url, String key) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        try {
+            c.setRequestProperty("User-Agent", USER_AGENT);
+            c.setRequestProperty("x-api-key", key);
+            c.setRequestProperty("Accept", "application/json");
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(30000);
+            int code = c.getResponseCode();
+            if (code == 401 || code == 403) throw new Exception("CurseForge anahtar\u0131 reddedildi (" + code + ")");
+            if (code != 200) throw new Exception("CurseForge hatas\u0131: " + code);
+            try (InputStream in = c.getInputStream()) {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                return out.toString("UTF-8");
+            }
+        } finally {
+            c.disconnect();
+        }
+    }
+
+    /** Converts a CurseForge file into the same shape as a Modrinth version, so the rest of the code works unchanged. */
+    private static JSONObject cfFileToVersion(JSONObject f, String modId, String downloadUrl) throws Exception {
+        JSONObject v = new JSONObject();
+        v.put("id", String.valueOf(f.optLong("id")));
+        v.put("project_id", modId);
+        v.put("version_number", f.optString("displayName", f.optString("fileName")));
+        int releaseType = f.optInt("releaseType", 1);
+        v.put("version_type", releaseType == 2 ? "beta" : (releaseType == 3 ? "alpha" : "release"));
+        v.put("date_published", f.optString("fileDate"));
+        v.put("source", "curseforge");
+
+        JSONObject file = new JSONObject();
+        file.put("url", downloadUrl);
+        file.put("filename", f.optString("fileName"));
+        file.put("primary", true);
+        file.put("hashes", new JSONObject());
+        JSONArray files = new JSONArray();
+        files.put(file);
+        v.put("files", files);
+
+        JSONArray deps = new JSONArray();
+        JSONArray cfDeps = f.optJSONArray("dependencies");
+        if (cfDeps != null) {
+            for (int i = 0; i < cfDeps.length(); i++) {
+                JSONObject d = cfDeps.getJSONObject(i);
+                if (d.optInt("relationType") != 3) continue; // 3 = required
+                JSONObject md = new JSONObject();
+                md.put("project_id", String.valueOf(d.optLong("modId")));
+                md.put("dependency_type", "required");
+                deps.put(md);
+            }
+        }
+        v.put("dependencies", deps);
+        return v;
+    }
+
+    /** Files of one CurseForge mod for a Minecraft version and loader, newest first. Files without a download link are skipped. */
+    private static JSONArray fetchCfVersions(String modId, String version, String loader, String key)
+            throws Exception {
+        StringBuilder url = new StringBuilder(CF_API + "/mods/" + URLEncoder.encode(modId, "UTF-8")
+                + "/files?pageSize=50&gameVersion=" + URLEncoder.encode(version, "UTF-8"));
+        int loaderId = cfLoaderId(loader);
+        if (loaderId > 0) url.append("&modLoaderType=").append(loaderId);
+        JSONArray files = new JSONObject(httpGetCf(url.toString(), key)).getJSONArray("data");
+
+        List<JSONObject> converted = new ArrayList<>();
+        for (int i = 0; i < files.length(); i++) {
+            JSONObject f = files.getJSONObject(i);
+            if (f.isNull("downloadUrl")) continue; // author turned off third-party downloads
+            String dl = f.optString("downloadUrl", "");
+            if (dl.isEmpty()) continue;
+            converted.add(cfFileToVersion(f, modId, dl));
+        }
+        Collections.sort(converted, (a, b) ->
+                b.optString("date_published").compareTo(a.optString("date_published")));
+        JSONArray out = new JSONArray();
+        for (JSONObject v : converted) out.put(v);
+        return out;
+    }
+
+    private void startCurseForgeSearch(final String query, final String version, final String loader) {
+        final String key = curseForgeKey();
+        if (key.isEmpty()) {
+            setStatus("\u00d6nce CurseForge anahtar\u0131n\u0131 gir.");
+            openKeySheet();
+            return;
+        }
+        mCfKeyCache = key;
+        mBusy = true;
+        setWorking(true);
+        setStatus("CurseForge'ta aran\u0131yor...");
+        new Thread(() -> {
+            try {
+                StringBuilder url = new StringBuilder(CF_API
+                        + "/mods/search?gameId=432&classId=6&pageSize=20&sortOrder=desc&searchFilter="
+                        + URLEncoder.encode(query, "UTF-8"));
+                if (!version.isEmpty()) url.append("&gameVersion=").append(URLEncoder.encode(version, "UTF-8"));
+                int loaderId = cfLoaderId(loader);
+                if (loaderId > 0) url.append("&modLoaderType=").append(loaderId);
+
+                JSONArray data = new JSONObject(httpGetCf(url.toString(), key)).getJSONArray("data");
+                JSONArray hits = new JSONArray();
+                for (int i = 0; i < data.length(); i++) {
+                    JSONObject m = data.getJSONObject(i);
+                    JSONObject h = new JSONObject();
+                    h.put("project_id", String.valueOf(m.optLong("id")));
+                    h.put("title", m.optString("name"));
+                    JSONArray authors = m.optJSONArray("authors");
+                    h.put("author", authors != null && authors.length() > 0
+                            ? authors.getJSONObject(0).optString("name") : "");
+                    h.put("description", m.optString("summary"));
+                    h.put("downloads", m.optLong("downloadCount"));
+                    JSONObject logo = m.optJSONObject("logo");
+                    h.put("icon_url", logo != null ? logo.optString("url") : "");
+                    hits.put(h);
+                }
+                ui(() -> showResults(hits, version, loader));
+            } catch (Exception e) {
+                final String msg = "Hata: " + e.getMessage();
+                ui(() -> setStatus(msg));
+            } finally {
+                mBusy = false;
+                ui(() -> setWorking(false));
+            }
+        }).start();
+    }
+
+    private void installCurseForge(final String modId, final String name,
+                                   final String version, final String loader) {
+        final String key = curseForgeKey();
+        if (key.isEmpty()) {
+            setStatus("\u00d6nce CurseForge anahtar\u0131n\u0131 gir.");
+            openKeySheet();
+            return;
+        }
+        if (version.isEmpty()) {
+            setStatus("\u00d6nce Minecraft s\u00fcr\u00fcm\u00fcn\u00fc yaz (\u00f6rn. 1.20.1).");
+            return;
+        }
+        mCfKeyCache = key;
+        setStatus(name + " i\u00e7in s\u00fcr\u00fcmler al\u0131n\u0131yor...");
+        new Thread(() -> {
+            try {
+                final JSONArray versions = fetchCfVersions(modId, version, loader, key);
+                final Set<String> installedNames = installedFileNames();
+                ui(() -> {
+                    if (versions.length() == 0) {
+                        setStatus("Bu s\u00fcr\u00fcm ve y\u00fckleyici i\u00e7in CurseForge'ta dosya yok.");
+                    } else {
+                        showVersionPicker(modId, name, versions, version, loader, installedNames, false);
+                    }
+                });
+            } catch (Exception e) {
+                final String msg = "Hata: " + e.getMessage();
+                ui(() -> setStatus(msg));
+            }
+        }).start();
+    }
+
+    private int installCfProject(String modId, String version, String loader, File modsDir,
+                                 Set<String> done, int depth) throws Exception {
+        if (depth > 8 || done.contains(modId)) return 0;
+        JSONArray versions = fetchCfVersions(modId, version, loader, mCfKeyCache);
+        if (versions.length() == 0) return 0;
+        return installVersion(modId, versions.getJSONObject(0), version, loader, modsDir, done, depth);
     }
 
     // ---------- update ----------
