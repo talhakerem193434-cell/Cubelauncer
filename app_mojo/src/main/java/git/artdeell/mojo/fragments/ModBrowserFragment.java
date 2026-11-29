@@ -68,7 +68,7 @@ import java.util.Set;
 public class ModBrowserFragment extends Fragment {
     public static final String TAG = "ModBrowserFragment";
 
-    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.14";
+    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.15";
     private static final String API = "https://api.modrinth.com/v2";
     private static final String CDN_PREFIX = "https://cdn.modrinth.com/";
     private static final String[] LOADERS = {"fabric", "forge", "neoforge", "quilt"};
@@ -734,7 +734,10 @@ public class ModBrowserFragment extends Fragment {
         if (instance == null) return names;
         File[] files = new File(instance.getGameDirectory(), "mods").listFiles();
         if (files != null) {
-            for (File f : files) names.add(f.getName());
+            for (File f : files) {
+                names.add(f.getName());
+                names.add(f.getName().replace(".disabled", ""));
+            }
         }
         return names;
     }
@@ -1176,7 +1179,8 @@ public class ModBrowserFragment extends Fragment {
                 Instance instance = Instances.loadSelectedInstance();
                 if (instance == null) throw new Exception("Se\u00e7ili profil yok");
                 File modsDir = new File(instance.getGameDirectory(), "mods");
-                File[] jars = modsDir.listFiles((dir, name) -> name.endsWith(".jar"));
+                File[] jars = modsDir.listFiles((dir, name) ->
+                        name.endsWith(".jar") || name.endsWith(".jar.disabled"));
                 final List<File> list = new ArrayList<>();
                 if (jars != null) {
                     Arrays.sort(jars, (x, y) -> x.getName().compareToIgnoreCase(y.getName()));
@@ -1207,6 +1211,7 @@ public class ModBrowserFragment extends Fragment {
     }
 
     private void addInstalledRow(final File file) {
+        final boolean enabled = file.getName().endsWith(".jar");
         final LinearLayout row = new LinearLayout(requireContext());
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -1219,13 +1224,13 @@ public class ModBrowserFragment extends Fragment {
         TextView nameView = new TextView(requireContext());
         nameView.setText(file.getName());
         nameView.setTextSize(14);
-        nameView.setTextColor(Color.WHITE);
+        nameView.setTextColor(enabled ? Color.WHITE : Color.parseColor(COLOR_MUTED));
         nameView.setSingleLine(true);
         nameView.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         textCol.addView(nameView);
 
         TextView sizeView = new TextView(requireContext());
-        sizeView.setText(formatSize(file.length()));
+        sizeView.setText(formatSize(file.length()) + (enabled ? "" : "  \u00b7  kapal\u0131"));
         sizeView.setTextSize(12);
         sizeView.setTextColor(Color.parseColor(COLOR_MUTED));
         textCol.addView(sizeView);
@@ -1234,6 +1239,16 @@ public class ModBrowserFragment extends Fragment {
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         textParams.rightMargin = dp(8);
         row.addView(textCol, textParams);
+
+        Button toggle = new Button(requireContext());
+        toggle.setText(enabled ? "KAPAT" : "A\u00c7");
+        toggle.setTextSize(12);
+        toggle.setTextColor(Color.parseColor(enabled ? "#FFFFFF" : COLOR_GREEN_DARK_TEXT));
+        toggle.setBackground(rounded(enabled ? COLOR_CHIP : COLOR_GREEN, 20));
+        toggle.setOnClickListener(v -> toggleMod(file));
+        LinearLayout.LayoutParams toggleParams = new LinearLayout.LayoutParams(dp(72), dp(40));
+        toggleParams.rightMargin = dp(6);
+        row.addView(toggle, toggleParams);
 
         Button delete = new Button(requireContext());
         delete.setText("S\u0130L");
@@ -1245,6 +1260,31 @@ public class ModBrowserFragment extends Fragment {
 
         mResults.addView(row, lp(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 8));
+    }
+
+    /**
+     * Turns a mod on or off by renaming it. A disabled mod gets a ".disabled" suffix,
+     * and Minecraft only loads files ending in ".jar", so it is ignored.
+     */
+    private void toggleMod(final File file) {
+        final boolean enabled = file.getName().endsWith(".jar");
+        final String base = enabled
+                ? file.getName()
+                : file.getName().substring(0, file.getName().length() - ".disabled".length());
+        final File target = enabled
+                ? new File(file.getParentFile(), base + ".disabled")
+                : new File(file.getParentFile(), base);
+        if (target.exists()) {
+            setStatus("Bu isimde bir dosya zaten var: " + target.getName());
+            return;
+        }
+        if (file.renameTo(target)) {
+            setStatus((enabled ? "Kapat\u0131ld\u0131: " : "A\u00e7\u0131ld\u0131: ") + base);
+            runAutoCheck();
+            showInstalled();
+        } else {
+            setStatus("De\u011fi\u015ftirilemedi: " + file.getName());
+        }
     }
 
     private void confirmDelete(final File file, final View row) {
