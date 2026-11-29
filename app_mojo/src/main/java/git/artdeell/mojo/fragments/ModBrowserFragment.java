@@ -71,10 +71,11 @@ import java.util.Set;
 public class ModBrowserFragment extends Fragment {
     public static final String TAG = "ModBrowserFragment";
 
-    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.19";
+    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.21";
     private static final String API = "https://api.modrinth.com/v2";
     private static final String CDN_PREFIX = "https://cdn.modrinth.com/";
     private static final String CF_API = "https://api.curseforge.com/v1";
+    private static final int PAGE_SIZE = 20;
     private static final String[] LOADERS = {"fabric", "forge", "neoforge", "quilt"};
     private static final String[] LOADER_LABELS = {"Fabric", "Forge", "NeoForge", "Quilt"};
 
@@ -96,6 +97,10 @@ public class ModBrowserFragment extends Fragment {
     private final List<String> mFinished = new ArrayList<>();
     private Button mQueueButton;
     private FrameLayout mOverlay;
+    private int mPage = 0;
+    private boolean mHasNext = false;
+    private Button mPrevButton, mNextButton;
+    private TextView mPageLabel;
     private String mSource = "modrinth";
     private TextView mSrcModrinth, mSrcCurse;
     private volatile String mCfKeyCache = "";
@@ -368,10 +373,40 @@ public class ModBrowserFragment extends Fragment {
         mResults.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(mResults, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        boolean landscape = isLandscape();
         LinearLayout.LayoutParams scrollParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+                ViewGroup.LayoutParams.MATCH_PARENT, landscape ? dp(260) : 0, landscape ? 0f : 1f);
         scrollParams.topMargin = dp(8);
         root.addView(scroll, scrollParams);
+
+        LinearLayout pager = new LinearLayout(requireContext());
+        pager.setOrientation(LinearLayout.HORIZONTAL);
+        pager.setGravity(Gravity.CENTER_VERTICAL);
+        mPrevButton = styledActionButton("‹ ÖNCEKİ");
+        mPrevButton.setOnClickListener(v -> {
+            if (!mBusy && mPage > 0) {
+                mPage--;
+                runSearch();
+            }
+        });
+        pager.addView(mPrevButton, new LinearLayout.LayoutParams(0, dp(40), 1f));
+        mPageLabel = new TextView(requireContext());
+        mPageLabel.setTextColor(Color.WHITE);
+        mPageLabel.setTextSize(14);
+        mPageLabel.setGravity(Gravity.CENTER);
+        pager.addView(mPageLabel, new LinearLayout.LayoutParams(dp(96),
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        mNextButton = styledActionButton("SONRAKİ ›");
+        mNextButton.setOnClickListener(v -> {
+            if (!mBusy && mHasNext) {
+                mPage++;
+                runSearch();
+            }
+        });
+        pager.addView(mNextButton, new LinearLayout.LayoutParams(0, dp(40), 1f));
+        root.addView(pager, lp(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 6));
+        updatePager(0);
 
         // Bottom status strip with progress
         LinearLayout strip = new LinearLayout(requireContext());
@@ -401,7 +436,19 @@ public class ModBrowserFragment extends Fragment {
 
         autoDetectProfile();
 
+        if (landscape) {
+            ScrollView page = new ScrollView(requireContext());
+            page.setBackgroundColor(Color.parseColor(COLOR_BG));
+            page.addView(root, new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            return page;
+        }
         return root;
+    }
+
+    private boolean isLandscape() {
+        return getResources().getConfiguration().orientation
+                == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
     }
 
     private void styleChips() {
@@ -503,6 +550,18 @@ public class ModBrowserFragment extends Fragment {
     // ---------- search ----------
 
     private void startSearch() {
+        mPage = 0;
+        runSearch();
+    }
+
+    private void updatePager(int count) {
+        mHasNext = count >= PAGE_SIZE;
+        if (mPageLabel != null) mPageLabel.setText("Sayfa " + (mPage + 1));
+        if (mPrevButton != null) mPrevButton.setEnabled(mPage > 0);
+        if (mNextButton != null) mNextButton.setEnabled(mHasNext);
+    }
+
+    private void runSearch() {
         if (mBusy) {
             setStatus("Bir i\u015flem s\u00fcr\u00fcyor, l\u00fctfen bekle.");
             return;
@@ -511,7 +570,7 @@ public class ModBrowserFragment extends Fragment {
         final String version = cleanVersion(mVersion.getText().toString().trim());
         final String loader = LOADERS[mLoaderIndex];
         if ("curseforge".equals(mSource)) {
-            startCurseForgeSearch(query, version, loader);
+            startCurseForgeSearch(query, version, loader, mPage);
             return;
         }
         mBusy = true;
@@ -527,7 +586,7 @@ public class ModBrowserFragment extends Fragment {
                 facets.append("]");
                 String url = API + "/search?query=" + URLEncoder.encode(query, "UTF-8")
                         + "&facets=" + URLEncoder.encode(facets.toString(), "UTF-8")
-                        + "&limit=20";
+                        + "&limit=" + PAGE_SIZE + "&offset=" + (mPage * PAGE_SIZE);
                 JSONObject json = new JSONObject(httpGet(url));
                 final JSONArray hits = json.getJSONArray("hits");
                 ui(() -> showResults(hits, version, loader));
@@ -543,6 +602,7 @@ public class ModBrowserFragment extends Fragment {
 
     private void showResults(JSONArray hits, String version, String loader) {
         mResults.removeAllViews();
+        updatePager(hits.length());
         if (hits.length() == 0) {
             setStatus("Sonu\u00e7 bulunamad\u0131. S\u00fcr\u00fcm\u00fc ve y\u00fckleyiciyi kontrol et.");
             return;
@@ -2203,7 +2263,8 @@ public class ModBrowserFragment extends Fragment {
         return out;
     }
 
-    private void startCurseForgeSearch(final String query, final String version, final String loader) {
+    private void startCurseForgeSearch(final String query, final String version, final String loader,
+                                       final int page) {
         final String key = curseForgeKey();
         if (key.isEmpty()) {
             setStatus("\u00d6nce CurseForge anahtar\u0131n\u0131 gir.");
@@ -2217,7 +2278,7 @@ public class ModBrowserFragment extends Fragment {
         new Thread(() -> {
             try {
                 StringBuilder url = new StringBuilder(CF_API
-                        + "/mods/search?gameId=432&classId=6&pageSize=20&sortOrder=desc&searchFilter="
+                        + "/mods/search?gameId=432&classId=6&pageSize=" + PAGE_SIZE + "&index=" + (page * PAGE_SIZE) + "&sortOrder=desc&searchFilter="
                         + URLEncoder.encode(query, "UTF-8"));
                 if (!version.isEmpty()) url.append("&gameVersion=").append(URLEncoder.encode(version, "UTF-8"));
                 int loaderId = cfLoaderId(loader);
