@@ -71,7 +71,7 @@ import java.util.Set;
 public class ModBrowserFragment extends Fragment {
     public static final String TAG = "ModBrowserFragment";
 
-    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.22";
+    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.23";
     private static final String API = "https://api.modrinth.com/v2";
     private static final String CDN_PREFIX = "https://cdn.modrinth.com/";
     private static final String CF_API = "https://api.curseforge.com/v1";
@@ -198,32 +198,12 @@ public class ModBrowserFragment extends Fragment {
         root.setBackgroundColor(Color.parseColor(COLOR_BG));
         root.setPadding(dp(16), dp(16), dp(16), 0);
 
-        final boolean landscape = isLandscape();
-        final LinearLayout controls = new LinearLayout(requireContext());
-        controls.setOrientation(LinearLayout.VERTICAL);
-        final LinearLayout results = landscape ? new LinearLayout(requireContext()) : root;
-        if (landscape) {
-            root.setOrientation(LinearLayout.HORIZONTAL);
-            root.setPadding(dp(12), dp(12), dp(12), dp(12));
-            results.setOrientation(LinearLayout.VERTICAL);
-            ScrollView leftScroll = new ScrollView(requireContext());
-            leftScroll.addView(controls, new ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            controls.addView(leftScroll, new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.MATCH_PARENT, 0.42f));
-            controls.addView(results, new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.MATCH_PARENT, 0.58f));
-        } else {
-            controls.addView(controls, lp(ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT, 0));
-        }
-
         // Title
         TextView title = new TextView(requireContext());
         title.setText("MODLAR  \u00b7  Modrinth");
         title.setTextSize(20);
         title.setTextColor(Color.WHITE);
-        controls.addView(title, lp(ViewGroup.LayoutParams.MATCH_PARENT,
+        root.addView(title, lp(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0));
 
         // Detected profile info
@@ -231,7 +211,7 @@ public class ModBrowserFragment extends Fragment {
         mProfileInfo.setTextSize(12);
         mProfileInfo.setTextColor(Color.parseColor(COLOR_GREEN));
         mProfileInfo.setText("Profil okunuyor...");
-        controls.addView(mProfileInfo, lp(ViewGroup.LayoutParams.MATCH_PARENT,
+        root.addView(mProfileInfo, lp(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 4));
 
         // Search row: rounded input + green button
@@ -263,7 +243,7 @@ public class ModBrowserFragment extends Fragment {
         sbp.leftMargin = dp(8);
         searchRow.addView(searchButton, sbp);
 
-        controls.addView(searchRow, lp(ViewGroup.LayoutParams.MATCH_PARENT,
+        root.addView(searchRow, lp(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 12));
 
         // Version input
@@ -275,7 +255,7 @@ public class ModBrowserFragment extends Fragment {
         mVersion.setSingleLine(true);
         mVersion.setBackground(rounded(COLOR_CARD, 24));
         mVersion.setPadding(dp(16), 0, dp(16), 0);
-        controls.addView(mVersion, lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(48), 8));
+        root.addView(mVersion, lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(48), 8));
 
         // Loader chips
         HorizontalScrollView chipScroll = new HorizontalScrollView(requireContext());
@@ -301,7 +281,7 @@ public class ModBrowserFragment extends Fragment {
         }
         chipScroll.addView(chipRow);
         styleChips();
-        controls.addView(chipScroll, lp(ViewGroup.LayoutParams.MATCH_PARENT,
+        root.addView(chipScroll, lp(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 8));
 
         LinearLayout sourceRow = new LinearLayout(requireContext());
@@ -323,7 +303,7 @@ public class ModBrowserFragment extends Fragment {
         sourceRow.addView(mSrcModrinth, srcParams);
         sourceRow.addView(mSrcCurse, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        controls.addView(sourceRow, lp(ViewGroup.LayoutParams.MATCH_PARENT,
+        root.addView(sourceRow, lp(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 8));
 
         // Action row: one-tap update + installed mods
@@ -349,12 +329,12 @@ public class ModBrowserFragment extends Fragment {
         queueParams.leftMargin = dp(4);
         actionRow.addView(mQueueButton, queueParams);
 
-        controls.addView(actionRow, lp(ViewGroup.LayoutParams.MATCH_PARENT,
+        root.addView(actionRow, lp(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 8));
 
         Button importButton = styledActionButton("DOSYADAN MOD EKLE");
         importButton.setOnClickListener(v -> mPickJar.launch(new String[]{"*/*"}));
-        controls.addView(importButton, lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(44), 8));
+        root.addView(importButton, lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(44), 8));
 
         LinearLayout packRow = new LinearLayout(requireContext());
         packRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -368,7 +348,7 @@ public class ModBrowserFragment extends Fragment {
         LinearLayout.LayoutParams packExportParams = new LinearLayout.LayoutParams(0, dp(44), 1f);
         packExportParams.leftMargin = dp(4);
         packRow.addView(packExport, packExportParams);
-        controls.addView(packRow, lp(ViewGroup.LayoutParams.MATCH_PARENT,
+        root.addView(packRow, lp(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 8));
 
         mIssueBanner = new TextView(requireContext());
@@ -379,12 +359,12 @@ public class ModBrowserFragment extends Fragment {
         mIssueBanner.setVisibility(View.GONE);
         mIssueBanner.setOnClickListener(v -> showCompatibilitySheet(mLastConflicts, mLastMissing,
                 mLastTitles, mLastUnknown, mLastVersion, mLastLoader));
-        controls.addView(mIssueBanner, lp(ViewGroup.LayoutParams.MATCH_PARENT,
+        root.addView(mIssueBanner, lp(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 8));
 
         mWeeklyHolder = new LinearLayout(requireContext());
         mWeeklyHolder.setOrientation(LinearLayout.VERTICAL);
-        controls.addView(mWeeklyHolder, lp(ViewGroup.LayoutParams.MATCH_PARENT,
+        root.addView(mWeeklyHolder, lp(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 8));
 
         // Results list (scrolls)
@@ -393,10 +373,11 @@ public class ModBrowserFragment extends Fragment {
         mResults.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(mResults, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        boolean landscape = isLandscape();
         LinearLayout.LayoutParams scrollParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+                ViewGroup.LayoutParams.MATCH_PARENT, landscape ? dp(260) : 0, landscape ? 0f : 1f);
         scrollParams.topMargin = dp(8);
-        results.addView(scroll, scrollParams);
+        root.addView(scroll, scrollParams);
 
         LinearLayout pager = new LinearLayout(requireContext());
         pager.setOrientation(LinearLayout.HORIZONTAL);
@@ -423,7 +404,7 @@ public class ModBrowserFragment extends Fragment {
             }
         });
         pager.addView(mNextButton, new LinearLayout.LayoutParams(0, dp(40), 1f));
-        results.addView(pager, lp(ViewGroup.LayoutParams.MATCH_PARENT,
+        root.addView(pager, lp(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 6));
         updatePager(0);
 
@@ -451,10 +432,17 @@ public class ModBrowserFragment extends Fragment {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         stripParams.leftMargin = -dp(16);
         stripParams.rightMargin = -dp(16);
-        results.addView(strip, stripParams);
+        root.addView(strip, stripParams);
 
         autoDetectProfile();
 
+        if (landscape) {
+            ScrollView page = new ScrollView(requireContext());
+            page.setBackgroundColor(Color.parseColor(COLOR_BG));
+            page.addView(root, new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            return page;
+        }
         return root;
     }
 
