@@ -68,7 +68,7 @@ import java.util.Set;
 public class ModBrowserFragment extends Fragment {
     public static final String TAG = "ModBrowserFragment";
 
-    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.15";
+    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.16";
     private static final String API = "https://api.modrinth.com/v2";
     private static final String CDN_PREFIX = "https://cdn.modrinth.com/";
     private static final String[] LOADERS = {"fabric", "forge", "neoforge", "quilt"};
@@ -103,6 +103,10 @@ public class ModBrowserFragment extends Fragment {
     private final ActivityResultLauncher<String[]> mPickJar =
             registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
                 if (uri != null) importJar(uri);
+            });
+    private final ActivityResultLauncher<String[]> mPickModSet =
+            registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
+                if (uri != null) importModSet(uri);
             });
     private ProgressBar mProgress;
     private LinearLayout mResults;
@@ -297,6 +301,21 @@ public class ModBrowserFragment extends Fragment {
         Button importButton = styledActionButton("DOSYADAN MOD EKLE");
         importButton.setOnClickListener(v -> mPickJar.launch(new String[]{"*/*"}));
         root.addView(importButton, lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(44), 8));
+
+        LinearLayout packRow = new LinearLayout(requireContext());
+        packRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button packImport = styledActionButton("PAKETTEN MOD AKTAR");
+        packImport.setOnClickListener(v -> mPickModSet.launch(new String[]{"*/*"}));
+        LinearLayout.LayoutParams packImportParams = new LinearLayout.LayoutParams(0, dp(44), 1f);
+        packImportParams.rightMargin = dp(4);
+        packRow.addView(packImport, packImportParams);
+        Button packExport = styledActionButton("PAKETLE");
+        packExport.setOnClickListener(v -> exportModSet());
+        LinearLayout.LayoutParams packExportParams = new LinearLayout.LayoutParams(0, dp(44), 1f);
+        packExportParams.leftMargin = dp(4);
+        packRow.addView(packExport, packExportParams);
+        root.addView(packRow, lp(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 8));
 
         mIssueBanner = new TextView(requireContext());
         mIssueBanner.setTextSize(13);
@@ -696,6 +715,9 @@ public class ModBrowserFragment extends Fragment {
                     lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 8));
         }
 
+        sheet.addView(sheetButton("GALERİ", COLOR_CHIP, "#FFFFFF",
+                () -> showGallery(projectId, title)),
+                lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(44), 8));
         sheet.addView(sheetButton("BENZER MODLAR", COLOR_CHIP, "#FFFFFF",
                 () -> showSimilar(projectId, title, mc, loader)),
                 lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(44), 8));
@@ -1709,6 +1731,208 @@ public class ModBrowserFragment extends Fragment {
         sheet.addView(sheetButton("KAPAT", COLOR_CHIP, "#FFFFFF", this::closeSheet),
                 lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(44), 8));
         openSheet(sheet);
+    }
+
+    // ---------- gallery ----------
+
+    private void showGallery(final String projectId, final String title) {
+        setStatus(title + " i\u00e7in galeri y\u00fckleniyor...");
+        new Thread(() -> {
+            try {
+                JSONObject project = new JSONObject(
+                        httpGet(API + "/project/" + URLEncoder.encode(projectId, "UTF-8")));
+                JSONArray gallery = project.optJSONArray("gallery");
+                final List<String> urls = new ArrayList<>();
+                if (gallery != null) {
+                    for (int i = 0; i < gallery.length() && urls.size() < 10; i++) {
+                        JSONObject g = gallery.optJSONObject(i);
+                        if (g == null) continue;
+                        String url = g.optString("url", "");
+                        if (url.startsWith(CDN_PREFIX)) urls.add(url);
+                    }
+                }
+                ui(() -> renderGallery(title, urls));
+            } catch (Exception e) {
+                final String msg = "Hata: " + e.getMessage();
+                ui(() -> setStatus(msg));
+            }
+        }).start();
+    }
+
+    private void renderGallery(String title, List<String> urls) {
+        LinearLayout sheet = newSheet("Galeri  \u00b7  " + title);
+        if (urls.isEmpty()) {
+            sheet.addView(infoCard("Bu mod i\u00e7in galeri g\u00f6rseli yok."),
+                    lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 8));
+        } else {
+            HorizontalScrollView strip = new HorizontalScrollView(requireContext());
+            strip.setHorizontalScrollBarEnabled(false);
+            LinearLayout row = new LinearLayout(requireContext());
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            for (String url : urls) {
+                ImageView img = new ImageView(requireContext());
+                img.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                img.setBackground(rounded(COLOR_CHIP, 14));
+                img.setClipToOutline(true);
+                LinearLayout.LayoutParams imgParams = new LinearLayout.LayoutParams(dp(260), dp(160));
+                imgParams.rightMargin = dp(10);
+                row.addView(img, imgParams);
+                loadIcon(img, url);
+            }
+            strip.addView(row);
+            sheet.addView(strip, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        sheet.addView(sheetButton("KAPAT", COLOR_CHIP, "#FFFFFF", this::closeSheet),
+                lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(44), 8));
+        openSheet(sheet);
+    }
+
+    // ---------- mod sets (shareable mod lists) ----------
+
+    /** Saves the enabled mods of the selected profile as a small JSON file in modsets/. */
+    private void exportModSet() {
+        if (mBusy) {
+            setStatus("Bir i\u015flem s\u00fcr\u00fcyor, l\u00fctfen bekle.");
+            return;
+        }
+        final String version = cleanVersion(mVersion.getText().toString().trim());
+        final String loader = LOADERS[mLoaderIndex];
+        if (version.isEmpty()) {
+            setStatus("\u00d6nce Minecraft s\u00fcr\u00fcm\u00fcn\u00fc yaz (\u00f6rn. 1.20.1).");
+            return;
+        }
+        mBusy = true;
+        setWorking(true);
+        setStatus("Mod seti haz\u0131rlan\u0131yor...");
+        new Thread(() -> {
+            try {
+                Instance instance = Instances.loadSelectedInstance();
+                if (instance == null) throw new Exception("Se\u00e7ili profil yok");
+                File modsDir = new File(instance.getGameDirectory(), "mods");
+                File[] jars = modsDir.listFiles((dir, fname) -> fname.endsWith(".jar"));
+                if (jars == null || jars.length == 0) {
+                    throw new Exception("mods klas\u00f6r\u00fcnde .jar yok");
+                }
+
+                Map<String, File> byHash = new HashMap<>();
+                JSONArray hashArray = new JSONArray();
+                for (File jar : jars) {
+                    String h = sha1(jar);
+                    byHash.put(h, jar);
+                    hashArray.put(h);
+                }
+                JSONObject body = new JSONObject();
+                body.put("hashes", hashArray);
+                body.put("algorithm", "sha1");
+                JSONObject found = new JSONObject(httpPost(API + "/version_files", body.toString()));
+
+                JSONArray mods = new JSONArray();
+                int skipped = 0;
+                for (Map.Entry<String, File> entry : byHash.entrySet()) {
+                    JSONObject v = found.optJSONObject(entry.getKey());
+                    if (v == null) {
+                        skipped++;
+                        continue;
+                    }
+                    JSONObject item = new JSONObject();
+                    item.put("project_id", v.optString("project_id"));
+                    item.put("version_id", v.optString("id"));
+                    item.put("file", entry.getValue().getName());
+                    mods.put(item);
+                }
+
+                JSONObject pack = new JSONObject();
+                pack.put("format", "cubelaunch-modset");
+                pack.put("format_version", 1);
+                pack.put("minecraft", version);
+                pack.put("loader", loader);
+                pack.put("mods", mods);
+
+                File outDir = new File(instance.getGameDirectory(), "modsets");
+                if (!outDir.isDirectory() && !outDir.mkdirs()) {
+                    throw new Exception("modsets klas\u00f6r\u00fc olu\u015fturulamad\u0131");
+                }
+                final String safeName = "modset-" + version + "-" + loader + ".json";
+                File out = new File(outDir, safeName);
+                try (OutputStream os = new FileOutputStream(out)) {
+                    os.write(pack.toString(2).getBytes("UTF-8"));
+                }
+
+                final int count = mods.length();
+                final int skip = skipped;
+                ui(() -> setStatus("Paket kaydedildi: " + count + " mod. "
+                        + (skip > 0 ? skip + " mod Modrinth'te olmad\u0131\u011f\u0131 i\u00e7in al\u0131nmad\u0131. " : "")
+                        + "Dosya: modsets/" + safeName));
+            } catch (Exception e) {
+                final String msg = "Hata: " + e.getMessage();
+                ui(() -> setStatus(msg));
+            } finally {
+                mBusy = false;
+                ui(() -> setWorking(false));
+            }
+        }).start();
+    }
+
+    /** Reads a mod set file and queues every mod in it, using the exact versions listed. */
+    private void importModSet(final Uri uri) {
+        if (mBusy) {
+            setStatus("Bir i\u015flem s\u00fcr\u00fcyor, l\u00fctfen bekle.");
+            return;
+        }
+        final Context ctx = requireContext();
+        mBusy = true;
+        setWorking(true);
+        setStatus("Mod seti okunuyor...");
+        new Thread(() -> {
+            try {
+                String text;
+                try (InputStream in = ctx.getContentResolver().openInputStream(uri)) {
+                    if (in == null) throw new Exception("Dosya a\u00e7\u0131lamad\u0131");
+                    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = in.read(buf)) > 0) bytes.write(buf, 0, n);
+                    text = bytes.toString("UTF-8");
+                }
+                JSONObject pack = new JSONObject(text);
+                if (!"cubelaunch-modset".equals(pack.optString("format"))) {
+                    throw new Exception("Bu bir CubeLaunch mod seti de\u011fil");
+                }
+                final String mc = pack.optString("minecraft", "");
+                final String loader = pack.optString("loader", "");
+                if (mc.isEmpty() || loader.isEmpty()) {
+                    throw new Exception("Paketteki s\u00fcr\u00fcm ya da y\u00fckleyici eksik");
+                }
+                JSONArray mods = pack.optJSONArray("mods");
+                if (mods == null || mods.length() == 0) throw new Exception("Pakette mod yok");
+
+                int queued = 0;
+                for (int i = 0; i < mods.length(); i++) {
+                    JSONObject m = mods.getJSONObject(i);
+                    final String projectId = m.optString("project_id");
+                    final String versionId = m.optString("version_id");
+                    final String fileName = m.optString("file", projectId);
+                    if (projectId.isEmpty() || versionId.isEmpty()) continue;
+                    try {
+                        final String versionJson = httpGet(
+                                API + "/version/" + URLEncoder.encode(versionId, "UTF-8"));
+                        ui(() -> enqueue(new QueueItem(projectId, fileName, versionJson, mc, loader)));
+                        queued++;
+                    } catch (Exception ignored) {
+                        // a mod that cannot be fetched is skipped
+                    }
+                }
+                final int total = queued;
+                ui(() -> setStatus(total + " mod kuyru\u011fa eklendi (" + mc + ", " + loader + ")."));
+            } catch (Exception e) {
+                final String msg = "Hata: " + e.getMessage();
+                ui(() -> setStatus(msg));
+            } finally {
+                mBusy = false;
+                ui(() -> setWorking(false));
+            }
+        }).start();
     }
 
     // ---------- update ----------
