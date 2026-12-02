@@ -71,7 +71,7 @@ import java.util.Set;
 public class ModBrowserFragment extends Fragment {
     public static final String TAG = "ModBrowserFragment";
 
-    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.24";
+    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.25";
     private static final String API = "https://api.modrinth.com/v2";
     private static final String CDN_PREFIX = "https://cdn.modrinth.com/";
     private static final String CF_API = "https://api.curseforge.com/v1";
@@ -393,7 +393,6 @@ public class ModBrowserFragment extends Fragment {
         mResults.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(mResults, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        boolean landscape = isLandscape();
         LinearLayout.LayoutParams scrollParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, landscape ? dp(260) : 0, landscape ? 0f : 1f);
         scrollParams.topMargin = dp(8);
