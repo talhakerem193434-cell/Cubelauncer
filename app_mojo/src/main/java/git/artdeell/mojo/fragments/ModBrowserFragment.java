@@ -71,7 +71,7 @@ import java.util.Set;
 public class ModBrowserFragment extends Fragment {
     public static final String TAG = "ModBrowserFragment";
 
-    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.25";
+    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.26";
     private static final String API = "https://api.modrinth.com/v2";
     private static final String CDN_PREFIX = "https://cdn.modrinth.com/";
     private static final String CF_API = "https://api.curseforge.com/v1";
@@ -206,15 +206,16 @@ public class ModBrowserFragment extends Fragment {
             root.setOrientation(LinearLayout.HORIZONTAL);
             root.setPadding(dp(12), dp(12), dp(12), dp(12));
             results.setOrientation(LinearLayout.VERTICAL);
+            int screenWidth = getResources().getDisplayMetrics().widthPixels;
             ScrollView leftScroll = new ScrollView(requireContext());
             leftScroll.addView(controls, new ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            controls.addView(leftScroll, new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.MATCH_PARENT, 0.42f));
-            controls.addView(results, new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.MATCH_PARENT, 0.58f));
+            root.addView(leftScroll, new LinearLayout.LayoutParams(
+                    (int) (screenWidth * 0.42f), ViewGroup.LayoutParams.MATCH_PARENT));
+            root.addView(results, new LinearLayout.LayoutParams(
+                    (int) (screenWidth * 0.58f), ViewGroup.LayoutParams.MATCH_PARENT));
         } else {
-            controls.addView(controls, lp(ViewGroup.LayoutParams.MATCH_PARENT,
+            root.addView(controls, lp(ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT, 0));
         }
 
