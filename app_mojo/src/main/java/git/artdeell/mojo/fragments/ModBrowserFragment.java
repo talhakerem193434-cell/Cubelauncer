@@ -71,7 +71,7 @@ import java.util.Set;
 public class ModBrowserFragment extends Fragment {
     public static final String TAG = "ModBrowserFragment";
 
-    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.28";
+    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.30";
     private static final String API = "https://api.modrinth.com/v2";
     private static final String CDN_PREFIX = "https://cdn.modrinth.com/";
     private static final String CF_API = "https://api.curseforge.com/v1";
@@ -103,7 +103,7 @@ public class ModBrowserFragment extends Fragment {
     private TextView mPageLabel;
     private String mSource = "modrinth";
     private String mContentType = "mod";
-    private TextView mSrcPack;
+    private TextView mSrcPack, mSrcShader;
     private TextView mSrcModrinth, mSrcCurse;
     private volatile String mCfKeyCache = "";
     private TextView mIssueBanner;
@@ -334,11 +334,23 @@ public class ModBrowserFragment extends Fragment {
             mContentType = "resourcepack";
             mSource = "modrinth";
             styleSourceChips();
+            startSearch();
         });
         LinearLayout.LayoutParams packChipParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         packChipParams.leftMargin = dp(8);
         sourceRow.addView(mSrcPack, packChipParams);
+        mSrcShader = chip("Shader", false);
+        mSrcShader.setOnClickListener(v -> {
+            mContentType = "shader";
+            mSource = "modrinth";
+            styleSourceChips();
+            startSearch();
+        });
+        LinearLayout.LayoutParams shaderChipParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        shaderChipParams.leftMargin = dp(8);
+        sourceRow.addView(mSrcShader, shaderChipParams);
         controls.addView(sourceRow, lp(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 8));
 
@@ -574,7 +586,7 @@ public class ModBrowserFragment extends Fragment {
                     }
                     setProfileInfo(info);
                     runAutoCheck();
-                    loadWeekly();
+                    if ("modrinth".equals(mSource) && "mod".equals(mContentType)) startSearch();
                 });
             } catch (Exception e) {
                 ui(() -> setProfileInfo("Profil okunamad\u0131, s\u00fcr\u00fcm\u00fc elle yaz."));
@@ -615,8 +627,8 @@ public class ModBrowserFragment extends Fragment {
         new Thread(() -> {
             try {
                 StringBuilder facets = new StringBuilder();
-                if ("resourcepack".equals(contentType)) {
-                    facets.append("[[\"project_type:resourcepack\"]");
+                if (!"mod".equals(contentType)) {
+                    facets.append("[[\"project_type:" + contentType + "\"]");
                 } else {
                     facets.append("[[\"project_type:mod\"],[\"categories:").append(loader).append("\"]");
                 }
@@ -626,7 +638,8 @@ public class ModBrowserFragment extends Fragment {
                 facets.append("]");
                 String url = API + "/search?query=" + URLEncoder.encode(query, "UTF-8")
                         + "&facets=" + URLEncoder.encode(facets.toString(), "UTF-8")
-                        + "&limit=" + PAGE_SIZE + "&offset=" + (mPage * PAGE_SIZE);
+                        + "&limit=" + PAGE_SIZE + "&offset=" + (mPage * PAGE_SIZE)
+                        + (query.isEmpty() ? "&index=downloads" : "");
                 JSONObject json = new JSONObject(httpGet(url));
                 final JSONArray hits = json.getJSONArray("hits");
                 ui(() -> showResults(hits, version, loader));
@@ -650,7 +663,7 @@ public class ModBrowserFragment extends Fragment {
         setStatus(hits.length() + " sonu\u00e7. \u0130ND\u0130R'e dokununca ba\u011f\u0131ml\u0131l\u0131klarla birlikte iner.");
         for (int i = 0; i < hits.length(); i++) {
             JSONObject h = hits.optJSONObject(i);
-            if (h != null) addCard(h, version, "resourcepack".equals(mContentType) ? "" : loader);
+            if (h != null) addCard(h, version, !"mod".equals(mContentType) ? "" : loader);
         }
     }
 
@@ -840,7 +853,7 @@ public class ModBrowserFragment extends Fragment {
                     installed ? "EKLE" : "SE\u00c7", COLOR_GREEN, COLOR_GREEN_DARK_TEXT, () -> {
                         enqueue(new QueueItem(projectId,
                                 title + " " + chosen.optString("version_number", ""),
-                                chosen.toString(), mc, loader));
+                                chosen.toString(), mc, loader, folderForContent()));
                         closeSheet();
                     }), lp(ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT, 8));
@@ -909,14 +922,28 @@ public class ModBrowserFragment extends Fragment {
         final String versionJson;
         final String mc;
         final String loader;
+        final String folder;
 
         QueueItem(String projectId, String title, String versionJson, String mc, String loader) {
+            this(projectId, title, versionJson, mc, loader, "mods");
+        }
+
+        QueueItem(String projectId, String title, String versionJson, String mc, String loader,
+                  String folder) {
             this.projectId = projectId;
             this.title = title;
             this.versionJson = versionJson;
             this.mc = mc;
             this.loader = loader;
+            this.folder = folder;
         }
+    }
+
+    /** Where files of the current content type go, inside the game folder. */
+    private String folderForContent() {
+        if ("resourcepack".equals(mContentType)) return "resourcepacks";
+        if ("shader".equals(mContentType)) return "shaderpacks";
+        return "mods";
     }
 
     private void enqueue(QueueItem item) {
@@ -1027,10 +1054,10 @@ public class ModBrowserFragment extends Fragment {
     private int installQueueItem(QueueItem item, File modsDir) throws Exception {
         JSONObject chosen = new JSONObject(item.versionJson);
         File target = modsDir;
-        if (item.loader.isEmpty()) {
-            target = new File(modsDir.getParentFile(), "resourcepacks");
+        if (!"mods".equals(item.folder)) {
+            target = new File(modsDir.getParentFile(), item.folder);
             if (!target.isDirectory() && !target.mkdirs()) {
-                throw new Exception("resourcepacks klas\u00f6r\u00fc olu\u015fturulamad\u0131");
+                throw new Exception(item.folder + " klas\u00f6r\u00fc olu\u015fturulamad\u0131");
             }
         }
         return installVersion(item.projectId, chosen, item.mc, item.loader,
@@ -2169,15 +2196,19 @@ public class ModBrowserFragment extends Fragment {
     }
 
     private void styleSourceChips() {
+        boolean mods = "mod".equals(mContentType);
+        boolean modrinth = "modrinth".equals(mSource) && mods;
+        boolean curse = "curseforge".equals(mSource) && mods;
         boolean pack = "resourcepack".equals(mContentType);
-        boolean modrinth = "modrinth".equals(mSource) && !pack;
-        boolean curse = "curseforge".equals(mSource) && !pack;
+        boolean shader = "shader".equals(mContentType);
         mSrcModrinth.setBackground(rounded(modrinth ? COLOR_GREEN : COLOR_CHIP, 20));
         mSrcModrinth.setTextColor(Color.parseColor(modrinth ? COLOR_GREEN_DARK_TEXT : "#FFFFFF"));
         mSrcCurse.setBackground(rounded(curse ? COLOR_GREEN : COLOR_CHIP, 20));
         mSrcCurse.setTextColor(Color.parseColor(curse ? COLOR_GREEN_DARK_TEXT : "#FFFFFF"));
         mSrcPack.setBackground(rounded(pack ? COLOR_GREEN : COLOR_CHIP, 20));
         mSrcPack.setTextColor(Color.parseColor(pack ? COLOR_GREEN_DARK_TEXT : "#FFFFFF"));
+        mSrcShader.setBackground(rounded(shader ? COLOR_GREEN : COLOR_CHIP, 20));
+        mSrcShader.setTextColor(Color.parseColor(shader ? COLOR_GREEN_DARK_TEXT : "#FFFFFF"));
     }
 
     private static boolean isAllowedDownload(String url) {
