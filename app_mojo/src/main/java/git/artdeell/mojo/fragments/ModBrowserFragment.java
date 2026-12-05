@@ -71,7 +71,7 @@ import java.util.Set;
 public class ModBrowserFragment extends Fragment {
     public static final String TAG = "ModBrowserFragment";
 
-    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.26";
+    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.28";
     private static final String API = "https://api.modrinth.com/v2";
     private static final String CDN_PREFIX = "https://cdn.modrinth.com/";
     private static final String CF_API = "https://api.curseforge.com/v1";
@@ -102,6 +102,8 @@ public class ModBrowserFragment extends Fragment {
     private Button mPrevButton, mNextButton;
     private TextView mPageLabel;
     private String mSource = "modrinth";
+    private String mContentType = "mod";
+    private TextView mSrcPack;
     private TextView mSrcModrinth, mSrcCurse;
     private volatile String mCfKeyCache = "";
     private TextView mIssueBanner;
@@ -206,7 +208,8 @@ public class ModBrowserFragment extends Fragment {
             root.setOrientation(LinearLayout.HORIZONTAL);
             root.setPadding(dp(12), dp(12), dp(12), dp(12));
             results.setOrientation(LinearLayout.VERTICAL);
-            int screenWidth = getResources().getDisplayMetrics().widthPixels;
+            int screenWidth = getResources().getDisplayMetrics().widthPixels
+                    - 2 * dp(12); // leave room for the page padding on both sides
             ScrollView leftScroll = new ScrollView(requireContext());
             leftScroll.addView(controls, new ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -310,11 +313,13 @@ public class ModBrowserFragment extends Fragment {
         mSrcModrinth = chip("Modrinth", true);
         mSrcModrinth.setOnClickListener(v -> {
             mSource = "modrinth";
+            mContentType = "mod";
             styleSourceChips();
         });
         mSrcCurse = chip("CurseForge", false);
         mSrcCurse.setOnClickListener(v -> {
             mSource = "curseforge";
+            mContentType = "mod";
             styleSourceChips();
             if (curseForgeKey().isEmpty()) openKeySheet();
         });
@@ -324,6 +329,16 @@ public class ModBrowserFragment extends Fragment {
         sourceRow.addView(mSrcModrinth, srcParams);
         sourceRow.addView(mSrcCurse, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        mSrcPack = chip("Doku paketi", false);
+        mSrcPack.setOnClickListener(v -> {
+            mContentType = "resourcepack";
+            mSource = "modrinth";
+            styleSourceChips();
+        });
+        LinearLayout.LayoutParams packChipParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        packChipParams.leftMargin = dp(8);
+        sourceRow.addView(mSrcPack, packChipParams);
         controls.addView(sourceRow, lp(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 8));
 
@@ -593,13 +608,18 @@ public class ModBrowserFragment extends Fragment {
             startCurseForgeSearch(query, version, loader, mPage);
             return;
         }
+        final String contentType = mContentType;
         mBusy = true;
         setWorking(true);
         setStatus("Aran\u0131yor...");
         new Thread(() -> {
             try {
                 StringBuilder facets = new StringBuilder();
-                facets.append("[[\"project_type:mod\"],[\"categories:").append(loader).append("\"]");
+                if ("resourcepack".equals(contentType)) {
+                    facets.append("[[\"project_type:resourcepack\"]");
+                } else {
+                    facets.append("[[\"project_type:mod\"],[\"categories:").append(loader).append("\"]");
+                }
                 if (!version.isEmpty()) {
                     facets.append(",[\"versions:").append(version).append("\"]");
                 }
@@ -630,7 +650,7 @@ public class ModBrowserFragment extends Fragment {
         setStatus(hits.length() + " sonu\u00e7. \u0130ND\u0130R'e dokununca ba\u011f\u0131ml\u0131l\u0131klarla birlikte iner.");
         for (int i = 0; i < hits.length(); i++) {
             JSONObject h = hits.optJSONObject(i);
-            if (h != null) addCard(h, version, loader);
+            if (h != null) addCard(h, version, "resourcepack".equals(mContentType) ? "" : loader);
         }
     }
 
@@ -1006,8 +1026,15 @@ public class ModBrowserFragment extends Fragment {
 
     private int installQueueItem(QueueItem item, File modsDir) throws Exception {
         JSONObject chosen = new JSONObject(item.versionJson);
+        File target = modsDir;
+        if (item.loader.isEmpty()) {
+            target = new File(modsDir.getParentFile(), "resourcepacks");
+            if (!target.isDirectory() && !target.mkdirs()) {
+                throw new Exception("resourcepacks klas\u00f6r\u00fc olu\u015fturulamad\u0131");
+            }
+        }
         return installVersion(item.projectId, chosen, item.mc, item.loader,
-                modsDir, new HashSet<String>(), 0);
+                target, new HashSet<String>(), 0);
     }
 
     private void showQueue() {
@@ -1241,8 +1268,8 @@ public class ModBrowserFragment extends Fragment {
     private static JSONArray fetchVersions(String projectId, String version, String loader)
             throws Exception {
         String url = API + "/project/" + URLEncoder.encode(projectId, "UTF-8") + "/version"
-                + "?loaders=" + URLEncoder.encode("[\"" + loader + "\"]", "UTF-8")
-                + "&game_versions=" + URLEncoder.encode("[\"" + version + "\"]", "UTF-8");
+                + (loader.isEmpty() ? "?" : "?loaders=" + URLEncoder.encode("[\"" + loader + "\"]", "UTF-8") + "&")
+                + "game_versions=" + URLEncoder.encode("[\"" + version + "\"]", "UTF-8");
         return new JSONArray(httpGet(url));
     }
 
@@ -2142,11 +2169,15 @@ public class ModBrowserFragment extends Fragment {
     }
 
     private void styleSourceChips() {
-        boolean modrinth = "modrinth".equals(mSource);
+        boolean pack = "resourcepack".equals(mContentType);
+        boolean modrinth = "modrinth".equals(mSource) && !pack;
+        boolean curse = "curseforge".equals(mSource) && !pack;
         mSrcModrinth.setBackground(rounded(modrinth ? COLOR_GREEN : COLOR_CHIP, 20));
         mSrcModrinth.setTextColor(Color.parseColor(modrinth ? COLOR_GREEN_DARK_TEXT : "#FFFFFF"));
-        mSrcCurse.setBackground(rounded(modrinth ? COLOR_CHIP : COLOR_GREEN, 20));
-        mSrcCurse.setTextColor(Color.parseColor(modrinth ? "#FFFFFF" : COLOR_GREEN_DARK_TEXT));
+        mSrcCurse.setBackground(rounded(curse ? COLOR_GREEN : COLOR_CHIP, 20));
+        mSrcCurse.setTextColor(Color.parseColor(curse ? COLOR_GREEN_DARK_TEXT : "#FFFFFF"));
+        mSrcPack.setBackground(rounded(pack ? COLOR_GREEN : COLOR_CHIP, 20));
+        mSrcPack.setTextColor(Color.parseColor(pack ? COLOR_GREEN_DARK_TEXT : "#FFFFFF"));
     }
 
     private static boolean isAllowedDownload(String url) {
