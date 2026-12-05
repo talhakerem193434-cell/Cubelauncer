@@ -71,7 +71,7 @@ import java.util.Set;
 public class ModBrowserFragment extends Fragment {
     public static final String TAG = "ModBrowserFragment";
 
-    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.30";
+    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.31";
     private static final String API = "https://api.modrinth.com/v2";
     private static final String CDN_PREFIX = "https://cdn.modrinth.com/";
     private static final String CF_API = "https://api.curseforge.com/v1";
@@ -380,24 +380,9 @@ public class ModBrowserFragment extends Fragment {
         controls.addView(actionRow, lp(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 8));
 
-        Button importButton = styledActionButton("DOSYADAN MOD EKLE");
-        importButton.setOnClickListener(v -> mPickJar.launch(new String[]{"*/*"}));
-        controls.addView(importButton, lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(44), 8));
-
-        LinearLayout packRow = new LinearLayout(requireContext());
-        packRow.setOrientation(LinearLayout.HORIZONTAL);
-        Button packImport = styledActionButton("PAKETTEN MOD AKTAR");
-        packImport.setOnClickListener(v -> importFromClipboardOrFile());
-        LinearLayout.LayoutParams packImportParams = new LinearLayout.LayoutParams(0, dp(44), 1f);
-        packImportParams.rightMargin = dp(4);
-        packRow.addView(packImport, packImportParams);
-        Button packExport = styledActionButton("PAKETLE");
-        packExport.setOnClickListener(v -> exportModSet());
-        LinearLayout.LayoutParams packExportParams = new LinearLayout.LayoutParams(0, dp(44), 1f);
-        packExportParams.leftMargin = dp(4);
-        packRow.addView(packExport, packExportParams);
-        controls.addView(packRow, lp(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 8));
+        Button toolsButton = styledActionButton("ARA\u00c7LAR");
+        toolsButton.setOnClickListener(v -> showToolsSheet());
+        controls.addView(toolsButton, lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(44), 8));
 
         mIssueBanner = new TextView(requireContext());
         mIssueBanner.setTextSize(13);
@@ -410,10 +395,6 @@ public class ModBrowserFragment extends Fragment {
         controls.addView(mIssueBanner, lp(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 8));
 
-        mWeeklyHolder = new LinearLayout(requireContext());
-        mWeeklyHolder.setOrientation(LinearLayout.VERTICAL);
-        controls.addView(mWeeklyHolder, lp(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 8));
 
         // Results list (scrolls)
         ScrollView scroll = new ScrollView(requireContext());
@@ -1191,6 +1172,23 @@ public class ModBrowserFragment extends Fragment {
         sheet.addView(heading, lp(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0));
         return sheet;
+    }
+
+    private void showToolsSheet() {
+        LinearLayout sheet = newSheet("Araçlar");
+        sheet.addView(sheetButton("DOSYADAN MOD EKLE", COLOR_CHIP, COLOR_GREEN, () -> {
+            closeSheet();
+            mPickJar.launch(new String[]{"*/*"});
+        }), lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(48), 8));
+        sheet.addView(sheetButton("PAKETTEN MOD AKTAR", COLOR_CHIP, COLOR_GREEN, () -> {
+            closeSheet();
+            importFromClipboardOrFile();
+        }), lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(48), 8));
+        sheet.addView(sheetButton("PAKETLE", COLOR_CHIP, COLOR_GREEN, () -> {
+            closeSheet();
+            exportModSet();
+        }), lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(48), 8));
+        openSheet(sheet);
     }
 
     private void openSheet(LinearLayout sheet) {
