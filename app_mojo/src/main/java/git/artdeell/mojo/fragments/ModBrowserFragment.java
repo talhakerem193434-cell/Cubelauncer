@@ -71,7 +71,7 @@ import java.util.Set;
 public class ModBrowserFragment extends Fragment {
     public static final String TAG = "ModBrowserFragment";
 
-    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.31";
+    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.32";
     private static final String API = "https://api.modrinth.com/v2";
     private static final String CDN_PREFIX = "https://cdn.modrinth.com/";
     private static final String CF_API = "https://api.curseforge.com/v1";
@@ -169,9 +169,23 @@ public class ModBrowserFragment extends Fragment {
         return String.valueOf(n);
     }
 
+    /** Adds a small icon in front of the known button labels. */
+    private static String iconLabel(String label) {
+        switch (label) {
+            case "G\u00dcNCELLE": return "\uD83D\uDD04 " + label;
+            case "Y\u00dcKL\u00dc MODLAR": return "\uD83D\uDCE6 " + label;
+            case "KUYRUK": return "\u23F3 " + label;
+            case "ARA\u00c7LAR": return "\uD83E\uDDF0 " + label;
+            case "DOSYADAN MOD EKLE": return "\u2795 " + label;
+            case "PAKETTEN MOD AKTAR": return "\uD83D\uDCE5 " + label;
+            case "PAKETLE": return "\uD83D\uDCE4 " + label;
+            default: return label;
+        }
+    }
+
     private Button styledActionButton(String text) {
         Button b = new Button(requireContext());
-        b.setText(text);
+        b.setText(iconLabel(text));
         b.setTextSize(12);
         b.setTextColor(Color.parseColor(COLOR_GREEN));
         b.setBackground(rounded(COLOR_CHIP, 22));
@@ -329,7 +343,7 @@ public class ModBrowserFragment extends Fragment {
         sourceRow.addView(mSrcModrinth, srcParams);
         sourceRow.addView(mSrcCurse, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        mSrcPack = chip("Doku paketi", false);
+        mSrcPack = chip("\uD83C\uDFA8 Doku paketi", false);
         mSrcPack.setOnClickListener(v -> {
             mContentType = "resourcepack";
             mSource = "modrinth";
@@ -340,7 +354,7 @@ public class ModBrowserFragment extends Fragment {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         packChipParams.leftMargin = dp(8);
         sourceRow.addView(mSrcPack, packChipParams);
-        mSrcShader = chip("Shader", false);
+        mSrcShader = chip("\u2728 Shader", false);
         mSrcShader.setOnClickListener(v -> {
             mContentType = "shader";
             mSource = "modrinth";
@@ -1241,7 +1255,7 @@ public class ModBrowserFragment extends Fragment {
 
     private Button sheetButton(String text, String bg, String fg, Runnable onClick) {
         Button b = new Button(requireContext());
-        b.setText(text);
+        b.setText(iconLabel(text));
         b.setTextSize(13);
         b.setTextColor(Color.parseColor(fg));
         b.setBackground(rounded(bg, 20));
