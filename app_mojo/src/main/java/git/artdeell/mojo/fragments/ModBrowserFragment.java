@@ -71,7 +71,7 @@ import java.util.Set;
 public class ModBrowserFragment extends Fragment {
     public static final String TAG = "ModBrowserFragment";
 
-    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.32";
+    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.33";
     private static final String API = "https://api.modrinth.com/v2";
     private static final String CDN_PREFIX = "https://cdn.modrinth.com/";
     private static final String CF_API = "https://api.curseforge.com/v1";
@@ -365,7 +365,11 @@ public class ModBrowserFragment extends Fragment {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         shaderChipParams.leftMargin = dp(8);
         sourceRow.addView(mSrcShader, shaderChipParams);
-        controls.addView(sourceRow, lp(ViewGroup.LayoutParams.MATCH_PARENT,
+        HorizontalScrollView sourceScroll = new HorizontalScrollView(requireContext());
+        sourceScroll.setHorizontalScrollBarEnabled(false);
+        sourceScroll.addView(sourceRow, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        controls.addView(sourceScroll, lp(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 8));
 
         // Action row: one-tap update + installed mods
