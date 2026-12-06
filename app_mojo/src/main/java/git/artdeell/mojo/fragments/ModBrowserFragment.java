@@ -71,11 +71,15 @@ import java.util.Set;
 public class ModBrowserFragment extends Fragment {
     public static final String TAG = "ModBrowserFragment";
 
-    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.34";
+    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.35";
     private static final String API = "https://api.modrinth.com/v2";
     private static final String CDN_PREFIX = "https://cdn.modrinth.com/";
     private static final String CF_API = "https://api.curseforge.com/v1";
     private static final int PAGE_SIZE = 20;
+    /** The release this build belongs to. Change it when you publish a new release. */
+    private static final String APP_VERSION = "0.2.0-beta";
+    private static final String RELEASES_API = "https://api.github.com/repos/talhakerem193434-cell/Cubelauncer/releases?per_page=1";
+    private static final String RELEASES_PAGE = "https://github.com/talhakerem193434-cell/Cubelauncer/releases";
     private static final String[] LOADERS = {"fabric", "forge", "neoforge", "quilt"};
     private static final String[] LOADER_LABELS = {"Fabric", "Forge", "NeoForge", "Quilt"};
 
@@ -104,6 +108,7 @@ public class ModBrowserFragment extends Fragment {
     private String mSource = "modrinth";
     private String mContentType = "mod";
     private TextView mSrcPack, mSrcShader, mSrcMods;
+    private TextView mUpdateBanner;
     private TextView mSrcModrinth, mSrcCurse;
     private volatile String mCfKeyCache = "";
     private TextView mIssueBanner;
@@ -406,6 +411,15 @@ public class ModBrowserFragment extends Fragment {
         controls.addView(actionRow, lp(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 8));
 
+        mUpdateBanner = new TextView(requireContext());
+        mUpdateBanner.setTextSize(13);
+        mUpdateBanner.setBackground(rounded(COLOR_GREEN, 14));
+        mUpdateBanner.setTextColor(Color.parseColor(COLOR_GREEN_DARK_TEXT));
+        mUpdateBanner.setPadding(dp(14), dp(10), dp(14), dp(10));
+        mUpdateBanner.setVisibility(View.GONE);
+        controls.addView(mUpdateBanner, lp(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 8));
+
         Button toolsButton = styledActionButton("ARA\u00c7LAR");
         toolsButton.setOnClickListener(v -> showToolsSheet());
         controls.addView(toolsButton, lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(44), 8));
@@ -489,6 +503,7 @@ public class ModBrowserFragment extends Fragment {
         results.addView(strip, stripParams);
 
         autoDetectProfile();
+        checkForAppUpdate();
 
         if (landscape) {
             ScrollView page = new ScrollView(requireContext());
@@ -1215,6 +1230,29 @@ public class ModBrowserFragment extends Fragment {
             exportModSet();
         }), lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(48), 8));
         openSheet(sheet);
+    }
+
+    /** Looks at the newest GitHub release (pre-releases included) and shows a banner if it differs. */
+    private void checkForAppUpdate() {
+        new Thread(() -> {
+            try {
+                JSONArray releases = new JSONArray(httpGet(RELEASES_API));
+                if (releases.length() == 0) return;
+                final String latest = releases.getJSONObject(0)
+                        .optString("tag_name", "").replaceFirst("^v", "");
+                if (latest.isEmpty() || latest.equals(APP_VERSION)) return;
+                ui(() -> {
+                    if (mUpdateBanner == null) return;
+                    mUpdateBanner.setText("Yeni s\u00fcr\u00fcm var: " + latest
+                            + " (sende " + APP_VERSION + ")\n\u0130ndirmek i\u00e7in dokun.");
+                    mUpdateBanner.setOnClickListener(v -> startActivity(
+                            new Intent(Intent.ACTION_VIEW, Uri.parse(RELEASES_PAGE))));
+                    mUpdateBanner.setVisibility(View.VISIBLE);
+                });
+            } catch (Exception ignored) {
+                // no network or GitHub is down: just no banner
+            }
+        }).start();
     }
 
     private void openSheet(LinearLayout sheet) {
