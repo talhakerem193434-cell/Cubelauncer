@@ -71,7 +71,7 @@ import java.util.Set;
 public class ModBrowserFragment extends Fragment {
     public static final String TAG = "ModBrowserFragment";
 
-    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.33";
+    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.34";
     private static final String API = "https://api.modrinth.com/v2";
     private static final String CDN_PREFIX = "https://cdn.modrinth.com/";
     private static final String CF_API = "https://api.curseforge.com/v1";
@@ -103,7 +103,7 @@ public class ModBrowserFragment extends Fragment {
     private TextView mPageLabel;
     private String mSource = "modrinth";
     private String mContentType = "mod";
-    private TextView mSrcPack, mSrcShader;
+    private TextView mSrcPack, mSrcShader, mSrcMods;
     private TextView mSrcModrinth, mSrcCurse;
     private volatile String mCfKeyCache = "";
     private TextView mIssueBanner;
@@ -327,13 +327,11 @@ public class ModBrowserFragment extends Fragment {
         mSrcModrinth = chip("Modrinth", true);
         mSrcModrinth.setOnClickListener(v -> {
             mSource = "modrinth";
-            mContentType = "mod";
             styleSourceChips();
         });
         mSrcCurse = chip("CurseForge", false);
         mSrcCurse.setOnClickListener(v -> {
             mSource = "curseforge";
-            mContentType = "mod";
             styleSourceChips();
             if (curseForgeKey().isEmpty()) openKeySheet();
         });
@@ -343,6 +341,16 @@ public class ModBrowserFragment extends Fragment {
         sourceRow.addView(mSrcModrinth, srcParams);
         sourceRow.addView(mSrcCurse, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        mSrcMods = chip("\uD83E\uDDF1 Modlar", false);
+        mSrcMods.setOnClickListener(v -> {
+            mContentType = "mod";
+            styleSourceChips();
+            startSearch();
+        });
+        LinearLayout.LayoutParams modsChipParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        modsChipParams.leftMargin = dp(8);
+        sourceRow.addView(mSrcMods, modsChipParams);
         mSrcPack = chip("\uD83C\uDFA8 Doku paketi", false);
         mSrcPack.setOnClickListener(v -> {
             mContentType = "resourcepack";
@@ -2213,14 +2221,16 @@ public class ModBrowserFragment extends Fragment {
 
     private void styleSourceChips() {
         boolean mods = "mod".equals(mContentType);
-        boolean modrinth = "modrinth".equals(mSource) && mods;
-        boolean curse = "curseforge".equals(mSource) && mods;
         boolean pack = "resourcepack".equals(mContentType);
         boolean shader = "shader".equals(mContentType);
+        boolean modrinth = "modrinth".equals(mSource);
+        boolean curse = "curseforge".equals(mSource);
         mSrcModrinth.setBackground(rounded(modrinth ? COLOR_GREEN : COLOR_CHIP, 20));
         mSrcModrinth.setTextColor(Color.parseColor(modrinth ? COLOR_GREEN_DARK_TEXT : "#FFFFFF"));
         mSrcCurse.setBackground(rounded(curse ? COLOR_GREEN : COLOR_CHIP, 20));
         mSrcCurse.setTextColor(Color.parseColor(curse ? COLOR_GREEN_DARK_TEXT : "#FFFFFF"));
+        mSrcMods.setBackground(rounded(mods ? COLOR_GREEN : COLOR_CHIP, 20));
+        mSrcMods.setTextColor(Color.parseColor(mods ? COLOR_GREEN_DARK_TEXT : "#FFFFFF"));
         mSrcPack.setBackground(rounded(pack ? COLOR_GREEN : COLOR_CHIP, 20));
         mSrcPack.setTextColor(Color.parseColor(pack ? COLOR_GREEN_DARK_TEXT : "#FFFFFF"));
         mSrcShader.setBackground(rounded(shader ? COLOR_GREEN : COLOR_CHIP, 20));
@@ -2361,6 +2371,13 @@ public class ModBrowserFragment extends Fragment {
         return out;
     }
 
+    /** CurseForge class ids: mods 6, resource packs 12, shaders 6552. */
+    private static int cfClassId(String contentType) {
+        if ("resourcepack".equals(contentType)) return 12;
+        if ("shader".equals(contentType)) return 6552;
+        return 6;
+    }
+
     private void startCurseForgeSearch(final String query, final String version, final String loader,
                                        final int page) {
         final String key = curseForgeKey();
@@ -2373,13 +2390,14 @@ public class ModBrowserFragment extends Fragment {
         mBusy = true;
         setWorking(true);
         setStatus("CurseForge'ta aran\u0131yor...");
+        final String contentType = mContentType;
         new Thread(() -> {
             try {
                 StringBuilder url = new StringBuilder(CF_API
-                        + "/mods/search?gameId=432&classId=6&pageSize=" + PAGE_SIZE + "&index=" + (page * PAGE_SIZE) + "&sortOrder=desc&searchFilter="
+                        + "/mods/search?gameId=432&classId=" + cfClassId(contentType) + "&pageSize=" + PAGE_SIZE + "&index=" + (page * PAGE_SIZE) + "&sortOrder=desc&searchFilter="
                         + URLEncoder.encode(query, "UTF-8"));
                 if (!version.isEmpty()) url.append("&gameVersion=").append(URLEncoder.encode(version, "UTF-8"));
-                int loaderId = cfLoaderId(loader);
+                int loaderId = "mod".equals(contentType) ? cfLoaderId(loader) : 0;
                 if (loaderId > 0) url.append("&modLoaderType=").append(loaderId);
 
                 JSONArray data = new JSONObject(httpGetCf(url.toString(), key)).getJSONArray("data");
