@@ -42,8 +42,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh run download "${{ github.event.workflow_run.id }}" -n debug -D apk
-          mv apk/*.apk "CubeLaunch-${{ steps.ver.outputs.tag }}.apk"
+          gh run download "${{ github.event.workflow_run.id }}" -D apk || true
+          APK=$(find apk -name '*.apk' | head -n 1)
+          if [ -z "$APK" ]; then
+            echo "Bu derlemede APK bulunamadi. Artifact'ler:"
+            gh api "repos/${{ github.repository }}/actions/runs/${{ github.event.workflow_run.id }}/artifacts" --jq '.artifacts[].name'
+            exit 1
+          fi
+          cp "$APK" "CubeLaunch-${{ steps.ver.outputs.tag }}.apk"
 
       - name: Create the release
         if: steps.check.outputs.exists == 'false'
