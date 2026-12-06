@@ -1,0 +1,66 @@
+name: Auto release
+
+on:
+  workflow_run:
+    workflows: ["Android CI"]
+    types: [completed]
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  release:
+    if: github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout the built commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Read version from the app
+        id: ver
+        run: |
+          V=$(grep -oP 'APP_VERSION = "\K[^"]+' app_mojo/src/main/java/git/artdeell/mojo/fragments/ModBrowserFragment.java)
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "tag=v$V" >> "$GITHUB_OUTPUT"
+
+      - name: Check if this release already exists
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "${{ steps.ver.outputs.tag }}" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download the APK from the build
+        if: steps.check.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "${{ github.event.workflow_run.id }}" -n debug -D apk
+          mv apk/*.apk "CubeLaunch-${{ steps.ver.outputs.tag }}.apk"
+
+      - name: Create the release
+        if: steps.check.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          PRE=""
+          case "${{ steps.ver.outputs.version }}" in
+            *beta*|*alpha*) PRE="--prerelease" ;;
+          esac
+          if [ -f RELEASE_NOTES.md ]; then
+            NOTES="--notes-file RELEASE_NOTES.md"
+          else
+            NOTES="--generate-notes"
+          fi
+          gh release create "${{ steps.ver.outputs.tag }}" \
+            "CubeLaunch-${{ steps.ver.outputs.tag }}.apk" \
+            --target "${{ github.event.workflow_run.head_sha }}" \
+            --title "Cubelauncher ${{ steps.ver.outputs.tag }}" \
+            $NOTES $PRE
