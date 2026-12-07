@@ -4,6 +4,11 @@ on:
   workflow_run:
     workflows: ["Android CI"]
     types: [completed]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'New version, for example 0.5.0-beta'
+        required: true
 
 permissions:
   contents: write
@@ -11,27 +16,46 @@ permissions:
 
 jobs:
   release:
-    if: github.event.workflow_run.conclusion == 'success'
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout the built commit
+      - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
-      - name: Read version from the app
-        id: ver
+      - name: Work out version and build to release
+        id: src
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          TYPED_VERSION: ${{ inputs.version }}
+          BRANCH: ${{ github.ref_name }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
-          V=$(grep -oP 'APP_VERSION = "\K[^"]+' app_mojo/src/main/java/git/artdeell/mojo/fragments/ModBrowserFragment.java)
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            V="$TYPED_VERSION"
+            INFO=$(gh run list --workflow "Android CI" --branch "$BRANCH" --status success \
+              --limit 1 --json databaseId,headSha --jq '.[0] | "\(.databaseId) \(.headSha)"')
+            RUN="${INFO% *}"
+            SHA="${INFO#* }"
+          else
+            V=$(grep -oP 'APP_VERSION = "\K[^"]+' app_mojo/src/main/java/git/artdeell/mojo/fragments/ModBrowserFragment.java)
+            RUN="$RUN_ID"
+            SHA="$RUN_SHA"
+          fi
           echo "version=$V" >> "$GITHUB_OUTPUT"
           echo "tag=v$V" >> "$GITHUB_OUTPUT"
+          echo "run=$RUN" >> "$GITHUB_OUTPUT"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
 
       - name: Check if this release already exists
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view "${{ steps.ver.outputs.tag }}" >/dev/null 2>&1; then
+          if gh release view "${{ steps.src.outputs.tag }}" >/dev/null 2>&1; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
@@ -42,14 +66,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh run download "${{ github.event.workflow_run.id }}" -D apk || true
+          gh run download "${{ steps.src.outputs.run }}" -D apk || true
           APK=$(find apk -name '*.apk' | head -n 1)
           if [ -z "$APK" ]; then
             echo "Bu derlemede APK bulunamadi. Artifact'ler:"
-            gh api "repos/${{ github.repository }}/actions/runs/${{ github.event.workflow_run.id }}/artifacts" --jq '.artifacts[].name'
+            gh api "repos/${{ github.repository }}/actions/runs/${{ steps.src.outputs.run }}/artifacts" --jq '.artifacts[].name'
             exit 1
           fi
-          cp "$APK" "CubeLaunch-${{ steps.ver.outputs.tag }}.apk"
+          cp "$APK" "CubeLaunch-${{ steps.src.outputs.tag }}.apk"
 
       - name: Create the release
         if: steps.check.outputs.exists == 'false'
@@ -57,7 +81,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           PRE=""
-          case "${{ steps.ver.outputs.version }}" in
+          case "${{ steps.src.outputs.version }}" in
             *beta*|*alpha*) PRE="--prerelease" ;;
           esac
           if [ -f RELEASE_NOTES.md ]; then
@@ -65,8 +89,8 @@ jobs:
           else
             NOTES="--generate-notes"
           fi
-          gh release create "${{ steps.ver.outputs.tag }}" \
-            "CubeLaunch-${{ steps.ver.outputs.tag }}.apk" \
-            --target "${{ github.event.workflow_run.head_sha }}" \
-            --title "Cubelauncher ${{ steps.ver.outputs.tag }}" \
+          gh release create "${{ steps.src.outputs.tag }}" \
+            "CubeLaunch-${{ steps.src.outputs.tag }}.apk" \
+            --target "${{ steps.src.outputs.sha }}" \
+            --title "Cubelauncher ${{ steps.src.outputs.tag }}" \
             $NOTES $PRE
