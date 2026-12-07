@@ -42,6 +42,7 @@ import git.artdeell.mojo.instances.Instances;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -71,13 +72,13 @@ import java.util.Set;
 public class ModBrowserFragment extends Fragment {
     public static final String TAG = "ModBrowserFragment";
 
-    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.35";
+    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.4.0";
     private static final String API = "https://api.modrinth.com/v2";
     private static final String CDN_PREFIX = "https://cdn.modrinth.com/";
     private static final String CF_API = "https://api.curseforge.com/v1";
     private static final int PAGE_SIZE = 20;
     /** The release this build belongs to. Change it when you publish a new release. */
-    private static final String APP_VERSION = "0.2.0-beta";
+    private static final String APP_VERSION = "0.4.0-beta";
     private static final String RELEASES_API = "https://api.github.com/repos/talhakerem193434-cell/Cubelauncer/releases?per_page=1";
     private static final String RELEASES_PAGE = "https://github.com/talhakerem193434-cell/Cubelauncer/releases";
     private static final String[] LOADERS = {"fabric", "forge", "neoforge", "quilt"};
@@ -1229,6 +1230,10 @@ public class ModBrowserFragment extends Fragment {
             closeSheet();
             exportModSet();
         }), lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(48), 8));
+        sheet.addView(sheetButton("SON \u00c7\u00d6KME RAPORU", COLOR_CHIP, COLOR_GREEN, () -> {
+            closeSheet();
+            showCrashReport();
+        }), lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(48), 8));
         openSheet(sheet);
     }
 
@@ -1253,6 +1258,124 @@ public class ModBrowserFragment extends Fragment {
                 // no network or GitHub is down: just no banner
             }
         }).start();
+    }
+
+    /** Reads the newest crash report of the selected profile and explains it in plain words. */
+    private void showCrashReport() {
+        setStatus("\u00c7\u00f6kme raporu aran\u0131yor...");
+        new Thread(() -> {
+            try {
+                Instance instance = Instances.loadSelectedInstance();
+                if (instance == null) throw new Exception("Se\u00e7ili profil yok");
+                File dir = new File(instance.getGameDirectory(), "crash-reports");
+                File[] files = dir.listFiles((d, n) -> n.endsWith(".txt"));
+                if (files == null || files.length == 0) {
+                    ui(() -> setStatus("Hen\u00fcz bir \u00e7\u00f6kme raporu yok."));
+                    return;
+                }
+                File newest = files[0];
+                for (File f : files) {
+                    if (f.lastModified() > newest.lastModified()) newest = f;
+                }
+                final File report = newest;
+                final String text = readTextLimited(report, 300000);
+                final String summary = summarizeCrash(text);
+                ui(() -> showCrashSheet(report.getName(), summary, text));
+            } catch (Exception e) {
+                final String msg = "Hata: " + e.getMessage();
+                ui(() -> setStatus(msg));
+            }
+        }).start();
+    }
+
+    private static String readTextLimited(File f, int max) throws Exception {
+        try (InputStream in = new FileInputStream(f)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            int total = 0;
+            while (total < max && (n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+                total += n;
+            }
+            return out.toString("UTF-8");
+        }
+    }
+
+    /** Pulls the description, the exception, suspected mods and a plain advice out of a crash report. */
+    private static String summarizeCrash(String text) {
+        String desc = "";
+        String exc = "";
+        StringBuilder mods = new StringBuilder();
+        for (String line : text.split("\n")) {
+            String t = line.trim();
+            if (desc.isEmpty() && t.startsWith("Description:")) {
+                desc = t.substring("Description:".length()).trim();
+            }
+            if (exc.isEmpty() && t.matches(".*[A-Za-z.$]+(Exception|Error)\\b.*")) {
+                exc = t;
+            }
+            if ((t.contains("Suspected Mod") || t.contains("Mod File:")) && mods.length() < 600) {
+                mods.append(t).append("\n");
+            }
+        }
+        String all = desc + " " + exc;
+        String advice;
+        if (all.contains("OutOfMemoryError")) {
+            advice = "Bellek yetersiz kalm\u0131\u015f. RAM ayar\u0131n\u0131 art\u0131r ya da a\u011f\u0131r modlar\u0131 kald\u0131r.";
+        } else if (all.contains("Mixin")) {
+            advice = "\u0130ki mod birbirine \u00e7ak\u0131\u015f\u0131yor olabilir. \u015e\u00fcpheli modu kapat\u0131p dene.";
+        } else if (all.contains("NoSuchMethodError") || all.contains("NoClassDefFoundError")
+                || all.contains("ClassNotFoundException")) {
+            advice = "Mod s\u00fcr\u00fcmleri uyumsuz olabilir. Modlar\u0131 ayn\u0131 Minecraft s\u00fcr\u00fcm\u00fcne g\u00f6re g\u00fcncelle.";
+        } else if (all.contains("Duplicate")) {
+            advice = "Ayn\u0131 mod iki kez y\u00fcklenmi\u015f olabilir.";
+        } else {
+            advice = "A\u015fa\u011f\u0131daki hata bilgisine bak, sebebi genelde orada yaz\u0131yor.";
+        }
+        StringBuilder out = new StringBuilder();
+        if (!desc.isEmpty()) out.append("Ne oldu: ").append(desc).append("\n\n");
+        if (!exc.isEmpty()) out.append("Hata: ").append(exc).append("\n\n");
+        out.append("\u00d6neri: ").append(advice).append("\n");
+        if (mods.length() > 0) out.append("\n\u015e\u00fcpheli mod(lar):\n").append(mods);
+        return out.toString();
+    }
+
+    private void showCrashSheet(String fileName, String summary, String raw) {
+        LinearLayout sheet = newSheet("Son \u00e7\u00f6kme raporu");
+
+        TextView info = new TextView(requireContext());
+        info.setText(summary);
+        info.setTextColor(Color.WHITE);
+        info.setTextSize(14);
+        sheet.addView(info, lp(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 8));
+
+        TextView file = new TextView(requireContext());
+        file.setText("Dosya: " + fileName);
+        file.setTextColor(Color.parseColor(COLOR_MUTED));
+        file.setTextSize(12);
+        sheet.addView(file, lp(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 8));
+
+        ScrollView rawScroll = new ScrollView(requireContext());
+        TextView rawView = new TextView(requireContext());
+        rawView.setText(raw.length() > 12000 ? raw.substring(0, 12000) + "\n..." : raw);
+        rawView.setTextColor(Color.parseColor(COLOR_MUTED));
+        rawView.setTextSize(11);
+        rawView.setTypeface(android.graphics.Typeface.MONOSPACE);
+        rawScroll.addView(rawView);
+        sheet.addView(rawScroll, lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(260), 8));
+
+        sheet.addView(sheetButton("PANOYA KOPYALA", COLOR_CHIP, COLOR_GREEN, () -> {
+            ClipboardManager cm = (ClipboardManager) requireContext().getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("\u00c7\u00f6kme raporu", raw));
+            setStatus("Rapor panoya kopyaland\u0131.");
+        }), lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(48), 8));
+        sheet.addView(sheetButton("KAPAT", COLOR_CHIP, COLOR_MUTED, () -> closeSheet()),
+                lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(44), 8));
+
+        openSheet(sheet);
     }
 
     private void openSheet(LinearLayout sheet) {
