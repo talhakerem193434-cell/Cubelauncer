@@ -16,6 +16,7 @@
         <item name="switchStyle">@style/MojoLauncher.Switch</item>
         <item name="buttonStyle">@style/MojoLauncher.Button</item>
         <item name="android:buttonStyleToggle">@style/MojoLauncher.Button.Toggle</item>
+        <item name="android:windowBackground">@drawable/glass_background</item>
         <item name="colorAccent">@color/minebutton_color</item>
         <item name="colorControlActivated">@color/minebutton_color</item>
         <item name="colorPrimary">@color/minebutton_color</item>
