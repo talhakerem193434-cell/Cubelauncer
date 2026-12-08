@@ -145,10 +145,20 @@ public class ModBrowserFragment extends Fragment {
     }
 
     private GradientDrawable rounded(String color, int radiusDp) {
+        int c = Color.parseColor(color);
         GradientDrawable d = new GradientDrawable();
-        d.setColor(Color.parseColor(color));
+        // glass: the colour shows through a little, with a thin light edge
+        d.setColor(Color.argb(0xB8, Color.red(c), Color.green(c), Color.blue(c)));
+        d.setStroke(dp(1), Color.argb(0x4D, 255, 255, 255));
         d.setCornerRadius(dp(radiusDp));
         return d;
+    }
+
+    /** The screen background: a soft colour gradient so the glass surfaces have something to show. */
+    private GradientDrawable glassBackground() {
+        GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{
+                Color.parseColor("#0F2A14"), Color.parseColor("#161616"), Color.parseColor("#0C1B2E")});
+        return bg;
     }
 
     private LinearLayout.LayoutParams lp(int width, int height, int topMarginDp) {
@@ -217,7 +227,7 @@ public class ModBrowserFragment extends Fragment {
                              @Nullable Bundle savedInstanceState) {
         LinearLayout root = new LinearLayout(requireContext());
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.parseColor(COLOR_BG));
+        root.setBackground(glassBackground());
         root.setPadding(dp(16), dp(16), dp(16), 0);
 
         final boolean landscape = isLandscape();
@@ -480,7 +490,7 @@ public class ModBrowserFragment extends Fragment {
         // Bottom status strip with progress
         LinearLayout strip = new LinearLayout(requireContext());
         strip.setOrientation(LinearLayout.VERTICAL);
-        strip.setBackgroundColor(Color.parseColor(COLOR_CARD));
+        strip.setBackground(rounded(COLOR_CARD, 14));
         strip.setPadding(dp(16), dp(8), dp(16), dp(8));
 
         mProgress = new ProgressBar(requireContext(), null,
@@ -1193,7 +1203,8 @@ public class ModBrowserFragment extends Fragment {
         sheet.setClickable(true);
         float r = dp(22);
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.parseColor("#1E1E1E"));
+        bg.setColor(Color.argb(0xD9, 0x1E, 0x1E, 0x1E));
+        bg.setStroke(dp(1), Color.argb(0x59, 255, 255, 255));
         bg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
         sheet.setBackground(bg);
         sheet.setPadding(dp(16), dp(10), dp(16), dp(16));
