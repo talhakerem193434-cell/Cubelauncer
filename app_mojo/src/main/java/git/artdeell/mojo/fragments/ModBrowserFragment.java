@@ -72,13 +72,13 @@ import java.util.Set;
 public class ModBrowserFragment extends Fragment {
     public static final String TAG = "ModBrowserFragment";
 
-    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.4.0";
+    private static final String USER_AGENT = "talhakerem193434-cell/CubeLaunch/0.5.0";
     private static final String API = "https://api.modrinth.com/v2";
     private static final String CDN_PREFIX = "https://cdn.modrinth.com/";
     private static final String CF_API = "https://api.curseforge.com/v1";
     private static final int PAGE_SIZE = 20;
     /** The release this build belongs to. Change it when you publish a new release. */
-    private static final String APP_VERSION = "0.4.0-beta";
+    private static final String APP_VERSION = "0.5.0-beta";
     private static final String RELEASES_API = "https://api.github.com/repos/talhakerem193434-cell/Cubelauncer/releases?per_page=1";
     private static final String RELEASES_PAGE = "https://github.com/talhakerem193434-cell/Cubelauncer/releases";
     private static final String[] LOADERS = {"fabric", "forge", "neoforge", "quilt"};
